@@ -3,7 +3,17 @@
 #
 # Based on dspsandbox/FPGA-Notes-for-Scientists sdc/redpitaya-125-14.xdc,
 # itself a simplified version of RedPitaya-FPGA/sdc/red_pitaya.xdc.
-# Only the ports used by coarse_bd are kept.
+# Only the ports used by the block design are kept.
+#
+# TOP MODULE MUST BE THE BLOCK-DESIGN WRAPPER (e.g. design_1_wrapper),
+# not coarse_tdc_top. Sources -> right-click the wrapper -> Set as Top.
+# Expected top-level ports (names must match the block design exactly):
+#   adc_clk_p_i, adc_clk_n_i, adc_cdcs_o, start_in, stop_in, DDR_*, FIXED_IO_*
+# If status / t_start / t_stop / delta / ctrl show up as I/O ports, the wrong
+# module is the top or those pins were made external.
+#
+# AXI side (PS M_AXI_GP0, SmartConnect, register bank) runs on FCLK_CLK0
+# (clk_fpga_0, 50 MHz here); the TDC runs on clk_250 from the clock IP.
 ##############################################################################
 
 #### ADC clock (125 MHz LVDS -> Redpitaya-125-14-clk IP -> clk_250)
