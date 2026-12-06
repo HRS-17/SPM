@@ -83,7 +83,9 @@ pulse exactly N clock edges later (N × 4 ns), and the TDC must read `delta = N`
   and put two jumper wires on connector E1: **DIO2_P → DIO0_P** and
   **DIO3_P → DIO1_P**. This also tests the real input pins and synchronisers.
 
-Run `notebook_test_coarse_tdc.py` in Jupyter on the board. It prints:
+Upload `test_coarse_tdc.ipynb` with `coarse_tdc.bit` and `coarse_tdc.hwh` to the
+board's Jupyter and run all cells (`notebook_test_coarse_tdc.py` is the same code
+as a plain script). It prints:
 
 ```
   # | Set (cycles) | Known delay (ns) |    t_start |     t_stop |   delta | Measured (ns) | Check
