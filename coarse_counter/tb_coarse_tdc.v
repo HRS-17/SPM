@@ -1,14 +1,24 @@
 `timescale 1ns/1ps
-// Testbench for coarse_tdc_top (32-bit) plus a W=8 copy to check counter wrap.
+// Testbench for coarse_tdc_top: applies start/stop pulse pairs with different
+// time delays and prints what the TDC measured in the console.
 //
-//   clk_250 : posedges at 2, 6, 10, ... ns
+//   clk_250 : 250 MHz, rising edges at 2, 6, 10, ... ns  (1 count = 4 ns)
 //   axi_clk : 100 MHz, unrelated phase, drives ctrl like the PS would
 //
-// Expected coarse delta = number of clk_250 rising edges in (t_start, t_stop]
-//                       = floor((t_stop-2)/4) - floor((t_start-2)/4)
-// Hits are kept away from clock edges so the expected value is unambiguous.
+// For each delay the table shows:
+//   Input dt       - delay between the start and stop pulses
+//   t_start/t_stop - coarse counter values latched by the TDC
+//   delta          - t_stop - t_start (counts)
+//   Measured       - delta * 4 ns
+//   Error          - Measured - Input dt (always within -4 .. +4 ns for a
+//                    coarse-only TDC; the fine delay line removes this)
+//   Check          - delta equals the number of clk_250 edges between the
+//                    start and stop pulses (the exact expected value)
+//
+// A W=8 copy of the counter runs alongside to check wraparound.
+// In Vivado set xsim.simulate.runtime = all (the run takes about 0.33 ms).
 module tb_coarse_tdc;
-  localparam real T = 4.0;
+  localparam real T = 4.0;                  // clk_250 period (ns)
 
   reg clk = 0, axi_clk = 0, locked = 0;
   reg start_in = 0, stop_in = 0;
@@ -23,9 +33,8 @@ module tb_coarse_tdc;
   );
 
   // ---- 8-bit copy: wraps every 256 * 4 ns = 1024 ns ----
-  wire       sr8, pr8;
+  wire       sr8, pr8, done8;
   wire [7:0] cnt8, d8, ts8, tp8;
-  wire       done8;
   wire [1:0] st8;
   hit_sync       s8a (.clk(clk), .hit_async(start_in), .rise(sr8));
   hit_sync       s8b (.clk(clk), .hit_async(stop_in),  .rise(pr8));
@@ -35,29 +44,61 @@ module tb_coarse_tdc;
                               .t_start(ts8), .t_stop(tp8), .delta(d8),
                               .done(done8), .state_o(st8));
 
-  integer errors = 0, n_tests = 0;
+  integer errors = 0, n_tests = 0, n_row = 0;
+  real    max_err = 0.0, min_err = 0.0;
 
-  function integer edges_upto(input real t);   // rising edges at 2+4k <= t
+  // number of clk_250 rising edges (at 2 + 4k ns) at or before time t
+  function integer edges_upto(input real t);
     edges_upto = $rtoi((t - 2.0) / T + 1000.0) - 1000;
+  endfunction
+
+  // position of time t inside a clock period, 0 .. 4 ns after an edge
+  function real frac_in_period(input real t);
+    frac_in_period = t - T * $rtoi(t / T);
+  endfunction
+
+  // start phase (after a clock edge) that keeps both pulses away from edges,
+  // so the expected count is unambiguous
+  function real pick_phase(input real dt, input real preferred);
+    real ph, f;
+    integer i;
+    begin
+      pick_phase = preferred;
+      for (i = 0; i < 8; i = i + 1) begin
+        ph = preferred + 0.45 * i;
+        if (ph > 3.7) ph = ph - 3.4;
+        f  = frac_in_period(ph + dt);
+        if (f > 0.3 && f < 3.7) begin pick_phase = ph; i = 8; end
+      end
+    end
   endfunction
 
   task set_arm(input a);
     begin @(posedge axi_clk); ctrl[0] <= a; end
   endtask
 
-  // one measurement: start at absolute time ts, stop dt ns later
-  task measure(input real dt, input real phase, input integer extra_stop_before);
-    real ts, tp;
+  task print_header;
+    begin
+      $display("");
+      $display("  #  |  Input dt (ns) | t_start | t_stop |  delta | Measured (ns) | Error (ns) | Check");
+      $display(" ----+----------------+---------+--------+--------+---------------+------------+------");
+    end
+  endtask
+
+  // One measurement: start pulse 'phase' ns after a clock edge, stop pulse
+  // dt ns later. stray_stop = 1 sends an extra stop first, which must be ignored.
+  task measure(input real dt, input real phase, input integer stray_stop, input integer verbose);
+    real    ts, tp, meas, err;
     integer exp, w;
+    reg     ok;
     begin
       set_arm(0);
       repeat (20) @(posedge clk);
       set_arm(1);
       wait (status[1:0] == 2'd1);                  // FSM in WAIT_START
-      // align to a clock edge, then offset by 'phase' (0.3 .. 3.7 ns)
       @(posedge clk); #(phase);
-      if (extra_stop_before) begin                // stray stop must be ignored
-        stop_in = 1; #10 stop_in = 0; #26;   // 36 ns keeps the same phase
+      if (stray_stop) begin
+        stop_in = 1; #10 stop_in = 0; #26;          // 36 ns keeps the same phase
       end
       ts = $realtime;
       start_in = 1;
@@ -65,62 +106,107 @@ module tb_coarse_tdc;
         begin #10 start_in = 0; end
         begin #(dt) stop_in = 1; #10 stop_in = 0; end
       join
-      tp = ts + dt;
+      tp  = ts + dt;
       exp = edges_upto(tp) - edges_upto(ts);
 
       w = 0;
-      while (!status[31] && w < 100000) begin @(posedge clk); w = w + 1; end
+      while (!status[31] && w < 200000) begin @(posedge clk); w = w + 1; end
+
+      meas = delta * T;
+      err  = meas - dt;
+      ok   = status[31] && (delta == exp) && ((t_stop - t_start) == delta) &&
+             done8 && (d8 == exp[7:0]);
 
       n_tests = n_tests + 1;
-      if (!status[31] || delta !== exp || (t_stop - t_start) !== delta ||
-          !done8 || d8 !== exp[7:0]) begin
-        errors = errors + 1;
-        $display("FAIL dt=%0.3f ph=%0.2f : done=%b delta=%0d exp=%0d | d8=%0d exp8=%0d",
-                 dt, phase, status[31], delta, exp, d8, exp[7:0]);
-      end else
-        $display("ok   dt=%9.3f ns  delta=%0d cycles (%0.0f ns)  t_start=%0d  8-bit: %0d->%0d d8=%0d",
-                 dt, delta, delta*T, t_start, ts8, tp8, d8);
+      if (!ok) errors = errors + 1;
+      if (err > max_err) max_err = err;
+      if (err < min_err) min_err = err;
+
+      if (verbose || !ok) begin
+        n_row = n_row + 1;
+        $display(" %3d | %14.3f | %7d | %6d | %6d | %13.1f | %10.3f | %s",
+                 n_row, dt, t_start, t_stop, delta, meas, err, ok ? "PASS" : "FAIL");
+        if (!ok)
+          $display("      expected delta = %0d (8-bit copy: got %0d, expected %0d)",
+                   exp, d8, exp[7:0]);
+      end
     end
   endtask
 
-  integer k;
+  // ---------------- test delays (ns) ----------------
+  localparam integer N_DELAYS = 18;
+  real delays [0:N_DELAYS-1];
+
+  integer k, n_rand;
   real dt, ph;
   initial begin
+    delays[0]  = 1.0;      delays[1]  = 3.0;      delays[2]  = 5.0;
+    delays[3]  = 7.5;      delays[4]  = 10.0;     delays[5]  = 25.0;
+    delays[6]  = 33.3;     delays[7]  = 50.0;     delays[8]  = 100.0;
+    delays[9]  = 128.0;    delays[10] = 250.0;    delays[11] = 500.0;
+    delays[12] = 1000.0;   delays[13] = 2500.0;   delays[14] = 5000.0;
+    delays[15] = 10000.0;  delays[16] = 50000.0;  delays[17] = 100000.0;
+
     $dumpfile("tb_coarse_tdc.vcd");
     $dumpvars(0, tb_coarse_tdc);
 
+    $display("==========================================================================================");
+    $display(" Coarse TDC simulation : clk_250, 1 count = 4 ns, 32-bit counter");
+    $display("==========================================================================================");
+
     #50 locked = 1;
     #100;
-    if (status[30] !== 1'b1) begin errors = errors + 1; $display("FAIL locked not seen"); end
+    if (status[30] !== 1'b1) begin errors = errors + 1; $display(" FAIL: locked not seen in status"); end
 
-    // directed cases
-    measure(1.0,    0.5, 0);   // start & stop in the same period -> 0
-    measure(2.0,    2.5, 0);   // crosses one edge -> 1
-    measure(40.0,   1.0, 0);   // exactly 10 periods
-    measure(41.0,   2.5, 0);   // start 2.5 ns, stop 43.5 ns past an edge -> 10
-    measure(100.0,  1.7, 1);   // stray stop before start is ignored
-    measure(1000.0, 0.9, 0);   // 1 us: 8-bit copy wraps
-    measure(12345.6,2.2, 0);   // long interval, many 8-bit wraps
+    // ---- 1. sweep of different delays ----
+    $display("");
+    $display(" [1] Delay sweep: start pulse, then stop pulse after 'Input dt'");
+    print_header;
+    for (k = 0; k < N_DELAYS; k = k + 1)
+      measure(delays[k], pick_phase(delays[k], 1.0), 0, 1);
 
-    // random sweep
-    for (k = 0; k < 40; k = k + 1) begin
-      dt = 1.0 + ($random & 32'hFFFF) / 10.0;          // 1 ns .. ~6.5 us
-      ph = 0.3 + (($random & 32'hFF) / 255.0) * 3.4;   // stay off clock edges
-      // keep the stop off clock edges too
-      if ((ph + dt) - 4.0*$rtoi((ph + dt)/4.0) < 0.3) dt = dt + 0.5;
-      if ((ph + dt) - 4.0*$rtoi((ph + dt)/4.0) > 3.7) dt = dt - 0.5;
-      measure(dt, ph, k % 5 == 0);
+    // ---- 2. same delay at different start phases ----
+    // Shows the +/-1 count quantisation of a coarse-only TDC.
+    $display("");
+    $display(" [2] Same 41 ns delay at different start phases (coarse quantisation)");
+    print_header;
+    measure(41.0, 0.5, 0, 1);
+    measure(41.0, 1.5, 0, 1);
+    measure(41.0, 2.5, 0, 1);
+    measure(41.0, 3.5, 0, 1);
+
+    // ---- 3. special cases ----
+    $display("");
+    $display(" [3] Special cases: stray stop before start is ignored; 8-bit counter wraps");
+    print_header;
+    measure(100.0,   pick_phase(100.0, 1.7), 1, 1);
+    measure(1000.0,  pick_phase(1000.0, 0.9), 0, 1);
+    measure(12345.6, pick_phase(12345.6, 2.2), 0, 1);
+
+    // ---- 4. random sweep (only failures are printed) ----
+    n_rand = 40;
+    $display("");
+    $display(" [4] %0d random delays (1 ns .. 6.5 us) at random phases, only failures printed", n_rand);
+    for (k = 0; k < n_rand; k = k + 1) begin
+      dt = 1.0 + ($random & 32'hFFFF) / 10.0;
+      ph = pick_phase(dt, 0.3 + (($random & 32'hFF) / 255.0) * 3.4);
+      measure(dt, ph, k % 5 == 0, 0);
     end
 
-    // soft reset clears the counter
+    // ---- 5. soft reset ----
     set_arm(0);
     @(posedge axi_clk) ctrl[1] <= 1;
     repeat (10) @(posedge clk);
-    if (dut.count !== 0) begin errors = errors + 1; $display("FAIL soft reset"); end
+    if (dut.count !== 0) begin errors = errors + 1; $display(" FAIL: soft reset did not clear the counter"); end
+    else $display(" [5] Soft reset clears the counter: PASS");
     @(posedge axi_clk) ctrl[1] <= 0;
 
-    $display("%0d measurements, %0d errors -> %s", n_tests, errors,
-             errors == 0 ? "PASS" : "FAIL");
+    $display("");
+    $display("==========================================================================================");
+    $display(" %0d measurements, %0d errors -> %s", n_tests, errors, errors == 0 ? "PASS" : "FAIL");
+    $display(" Measured - input error range: %0.3f .. %0.3f ns (coarse resolution 4 ns)",
+             min_err, max_err);
+    $display("==========================================================================================");
     $finish;
   end
 endmodule

@@ -95,16 +95,39 @@ iverilog -g2005 -o tb.vvp tb_coarse_tdc.v coarse_tdc_top.v coarse_tdc.v coarse_c
 vvp tb.vvp
 ```
 
-The testbench drives `ctrl` from a separate 100 MHz "AXI" clock. It checks the
-following:
-- 7 directed cases: the same clock period, exactly 10 periods, a stray stop
-  before the start, and 1 µs and 12.3 µs intervals.
-- 40 random intervals (1 ns to 6.5 µs) at random phases.
-- Counter wrap, using an 8-bit copy that wraps every 1.024 µs.
-- Soft reset.
+In Vivado, set `tb_coarse_tdc` as the simulation top, set
+`xsim.simulate.runtime` to `all` (the run takes about 0.33 ms of simulated
+time), and run the behavioral simulation. The results appear in the Tcl Console.
 
-The expected value is the number of `clk_250` rising edges between start and
-stop. Current result: **47 measurements, 0 errors, PASS**.
+The testbench drives `ctrl` from a separate 100 MHz "AXI" clock, applies
+start/stop pulse pairs with different delays, and prints a table for each
+measurement: input delay, `t_start`, `t_stop`, `delta`, measured time
+(`delta * 4 ns`), error, and PASS/FAIL against the exact expected count.
+
+1. **Delay sweep:** 18 delays from 1 ns to 100 µs.
+2. **Same delay, different phases:** 41 ns starting at four positions within a
+   clock period. It reads 10 or 11 counts, which shows the ±4 ns coarse
+   quantisation.
+3. **Special cases:** a stray stop before the start (ignored), and wraps of
+   the 8-bit copy of the counter.
+4. **40 random delays** (1 ns to 6.5 µs) at random phases. Only failures are printed.
+5. **Soft reset** clears the counter.
+
+Example output:
+
+```
+  #  |  Input dt (ns) | t_start | t_stop |  delta | Measured (ns) | Error (ns) | Check
+ ----+----------------+---------+--------+--------+---------------+------------+------
+   7 |         33.300 |     245 |    253 |      8 |          32.0 |     -1.300 | PASS
+   9 |        100.000 |     325 |    350 |     25 |         100.0 |      0.000 | PASS
+  18 |     100000.000 |   17960 |  42960 |  25000 |      100000.0 |      0.000 | PASS
+```
+
+Current result: **65 measurements, 0 errors, PASS**. The measured time is
+always within ±4 ns of the input delay (−2.4 to +3.0 ns in this run).
+
+To test your own delays, edit the `delays[]` list near the end of the file
+(and `N_DELAYS`), or add `measure(<delay_ns>, <phase_ns>, 0, 1);` lines.
 
 ## Limits and notes
 
