@@ -16,20 +16,40 @@
 //                    start and stop pulses (the exact expected value)
 //
 // A W=8 copy of the counter runs alongside to check wraparound.
-// In Vivado set xsim.simulate.runtime = all (the run takes about 0.33 ms).
+//
+// Sections [6] and [7] test the built-in test-pulse generator the same way
+// the notebook does on the board: set test_delay = N cycles, fire, and the
+// TDC must read delta = N (N x 4 ns).
+//   [6] internal test mode (ctrl[2] = 1): no wires needed
+//   [7] external loopback: generator pulses leave on test_start_o/test_stop_o
+//       and come back on start_in/stop_in through a 3.1 ns "jumper wire"
+// In Vivado set xsim.simulate.runtime = all (the run takes about 0.45 ms).
 module tb_coarse_tdc;
   localparam real T = 4.0;                  // clk_250 period (ns)
 
   reg clk = 0, axi_clk = 0, locked = 0;
   reg start_in = 0, stop_in = 0;
   reg [31:0] ctrl = 0;
+  reg [31:0] test_delay = 0;
+  reg        loopback = 0;               // 1 = jumper DIO2->DIO0, DIO3->DIO1
   always #2   clk     = ~clk;
   always #5.3 axi_clk = ~axi_clk;
 
   wire [31:0] status, t_start, t_stop, delta;
+  wire        test_start_o, test_stop_o;
+
+  // external loopback: output pin -> jumper wire (3.1 ns) -> input pin
+  wire lb_start, lb_stop;
+  assign #3.1 lb_start = test_start_o;
+  assign #3.1 lb_stop  = test_stop_o;
+  wire start_pin = loopback ? lb_start : start_in;
+  wire stop_pin  = loopback ? lb_stop  : stop_in;
+
   coarse_tdc_top dut (
-    .clk(clk), .locked(locked), .start_in(start_in), .stop_in(stop_in),
-    .ctrl(ctrl), .status(status), .t_start(t_start), .t_stop(t_stop), .delta(delta)
+    .clk(clk), .locked(locked), .start_in(start_pin), .stop_in(stop_pin),
+    .ctrl(ctrl), .test_delay(test_delay),
+    .status(status), .t_start(t_start), .t_stop(t_stop), .delta(delta),
+    .test_start_o(test_start_o), .test_stop_o(test_stop_o)
   );
 
   // ---- 8-bit copy: wraps every 256 * 4 ns = 1024 ns ----
@@ -133,6 +153,42 @@ module tb_coarse_tdc;
     end
   endtask
 
+  // ---------- built-in generator test (what the notebook does) ----------
+  task print_gen_header;
+    begin
+      $display("");
+      $display("  #  | Set delay (cycles) | Expected (ns) | t_start | t_stop |  delta | Measured (ns) | Check");
+      $display(" ----+--------------------+---------------+---------+--------+--------+---------------+------");
+    end
+  endtask
+
+  task gen_test(input integer n, input integer internal);
+    integer w;
+    reg     ok;
+    begin
+      @(posedge axi_clk) begin                     // disarm, fire = 0, set mode + delay
+        ctrl[3:0]  <= {1'b0, internal[0] ? 1'b1 : 1'b0, 2'b00};
+        test_delay <= n;
+      end
+      repeat (20) @(posedge clk);
+      @(posedge axi_clk) ctrl[0] <= 1'b1;          // arm
+      wait (status[1:0] == 2'd1);                  // FSM in WAIT_START
+      repeat (3) @(posedge axi_clk);
+      @(posedge axi_clk) ctrl[3] <= 1'b1;          // fire
+
+      w = 0;
+      while (!status[31] && w < n + 1000) begin @(posedge clk); w = w + 1; end
+
+      ok = status[31] && (delta == n) && ((t_stop - t_start) == delta) &&
+           (status[28] == (internal != 0));
+      n_tests = n_tests + 1;
+      if (!ok) errors = errors + 1;
+      n_row = n_row + 1;
+      $display(" %3d | %18d | %13.1f | %7d | %6d | %6d | %13.1f | %s",
+               n_row, n, n * T, t_start, t_stop, delta, delta * T, ok ? "PASS" : "FAIL");
+    end
+  endtask
+
   // ---------------- test delays (ns) ----------------
   localparam integer N_DELAYS = 18;
   real delays [0:N_DELAYS-1];
@@ -192,6 +248,29 @@ module tb_coarse_tdc;
       ph = pick_phase(dt, 0.3 + (($random & 32'hFF) / 255.0) * 3.4);
       measure(dt, ph, k % 5 == 0, 0);
     end
+
+    // ---- 6. built-in generator, internal test mode ----
+    $display("");
+    $display(" [6] Built-in test generator, internal test mode (ctrl[2] = 1, no wires)");
+    print_gen_header;
+    gen_test(1,     1);
+    gen_test(5,     1);
+    gen_test(25,    1);
+    gen_test(250,   1);
+    gen_test(2500,  1);
+    gen_test(25000, 1);
+    gen_test(0,     1);
+
+    // ---- 7. built-in generator, external loopback through the pins ----
+    $display("");
+    $display(" [7] Built-in test generator, external loopback (DIO2->DIO0, DIO3->DIO1, 3.1 ns wire)");
+    loopback = 1;
+    print_gen_header;
+    gen_test(1,    0);
+    gen_test(25,   0);
+    gen_test(2500, 0);
+    loopback = 0;
+    @(posedge axi_clk) ctrl[3:0] <= 4'b0000;
 
     // ---- 5. soft reset ----
     set_arm(0);

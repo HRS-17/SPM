@@ -9,6 +9,7 @@
 # not coarse_tdc_top. Sources -> right-click the wrapper -> Set as Top.
 # Expected top-level ports (names must match the block design exactly):
 #   adc_clk_p_i, adc_clk_n_i, adc_cdcs_o, start_in, stop_in, DDR_*, FIXED_IO_*
+#   (+ test_start_o, test_stop_o if the external loopback is used)
 # If status / t_start / t_stop / delta / ctrl show up as I/O ports, the wrong
 # module is the top or those pins were made external.
 #
@@ -35,6 +36,20 @@ set_property PACKAGE_PIN G17     [get_ports start_in]
 set_property PACKAGE_PIN H16     [get_ports stop_in]
 ## Keep the inputs low when nothing is connected, so there are no false hits
 set_property PULLDOWN   TRUE     [get_ports {start_in stop_in}]
+
+
+## Optional external loopback outputs of the built-in test-pulse generator.
+## To use them: make test_start_o / test_stop_o external in the block design
+## (names exactly test_start_o, test_stop_o), uncomment the lines below, and
+## put jumper wires DIO2_P -> DIO0_P and DIO3_P -> DIO1_P on connector E1.
+## Leave them commented if you only use the internal test mode (ctrl[2] = 1).
+## DIO2_P (exp_p_io[2]) -> test_start_o,  DIO3_P (exp_p_io[3]) -> test_stop_o
+#set_property IOSTANDARD LVCMOS33 [get_ports {test_start_o test_stop_o}]
+#set_property PACKAGE_PIN J18     [get_ports test_start_o]
+#set_property PACKAGE_PIN K17     [get_ports test_stop_o]
+#set_property SLEW       FAST     [get_ports {test_start_o test_stop_o}]
+#set_property DRIVE      8        [get_ports {test_start_o test_stop_o}]
+#set_false_path -to [get_ports {test_start_o test_stop_o}]
 
 
 #### Clock constraints

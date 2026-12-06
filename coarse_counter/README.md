@@ -38,8 +38,9 @@ the 7010. `clk_250_m45` is not needed for the coarse counter.
    - `coarse_counter`: 32-bit free-running counter, reset while the MMCM is not locked.
    - `hit_sync`: 2-FF synchroniser and rising-edge pulse for each hit input.
    - `coarse_tdc`: arm → start → stop state machine that latches the counter.
+   - `test_pulse_gen`: built-in start/stop test-pulse generator for board tests.
 3. **Register bank**: add `AXI4-register-bank` with `reg_in_enabled = 4` and
-   `reg_out_enabled = 1`. Connect it to the Zynq PS through an AXI interconnect
+   `reg_out_enabled = 2`. Connect it to the Zynq PS through an AXI interconnect
    (run *Connection Automation*).
 
    | Top port | Register bank | Byte offset | Meaning |
@@ -48,7 +49,10 @@ the 7010. `clk_250_m45` is not needed for the coarse counter.
    | `t_start` | `regIn01`  | `0x04` | coarse count at start |
    | `t_stop`  | `regIn02`  | `0x08` | coarse count at stop |
    | `delta`   | `regIn03`  | `0x0C` | `t_stop - t_start`, in 4 ns units |
-   | `ctrl`    | `regOut00` | `0x40` | `[0]` arm, `[1]` soft reset |
+   | `ctrl`    | `regOut00` | `0x40` | `[0]` arm, `[1]` soft reset, `[2]` test mode, `[3]` fire |
+   | `test_delay` | `regOut01` | `0x44` | test pulse spacing, in 4 ns clock cycles |
+
+   `status` also has `[29]` test generator busy and `[28]` test mode active.
 
 4. **Pins**: `start_in` and `stop_in` go to extension connector E1 (DIO0_P, DIO1_P,
    LVCMOS33). See `constraints_coarse.xdc`, and check the pins against the official
@@ -64,6 +68,31 @@ the 7010. `clk_250_m45` is not needed for the coarse counter.
    sampled tap of the delay line (`taps_q[0]` rising) for each channel. The
    coarse stamp and the fine code then come from the same `clk_250` edge, and
    `Δt` follows from the formula at the top.
+
+## Board test without a signal generator
+
+`test_pulse_gen` makes known start/stop pairs inside the FPGA. Python sets
+`test_delay = N` and writes `fire`. The generator sends a start pulse and a stop
+pulse exactly N clock edges later (N × 4 ns), and the TDC must read `delta = N`.
+
+- **Internal test mode** (`ctrl[2] = 1`): the TDC inputs are switched from the
+  pins to the generator. No wires are needed. This tests the counter, the
+  state machine, the register bank and the Python side.
+- **External loopback** (`ctrl[2] = 0`): make `test_start_o` and `test_stop_o`
+  external in the block design, uncomment their lines in `constraints_coarse.xdc`,
+  and put two jumper wires on connector E1: **DIO2_P → DIO0_P** and
+  **DIO3_P → DIO1_P**. This also tests the real input pins and synchronisers.
+
+Run `notebook_test_coarse_tdc.py` in Jupyter on the board. It prints:
+
+```
+  # | Set (cycles) | Known delay (ns) |    t_start |     t_stop |   delta | Measured (ns) | Check
+  1 |            1 |              4.0 |        ... |        ... |       1 |           4.0 | PASS
+  4 |          250 |           1000.0 |        ... |        ... |     250 |        1000.0 | PASS
+```
+
+Every row must be PASS. Both pulses are created on clock edges, so there is no
+±1 count rounding here, unlike real external signals.
 
 ## Reading it from the PS (PYNQ example)
 
@@ -91,12 +120,12 @@ print(measure(), "ns")
 ## Simulation
 
 ```bash
-iverilog -g2005 -o tb.vvp tb_coarse_tdc.v coarse_tdc_top.v coarse_tdc.v coarse_counter.v hit_sync.v
+iverilog -g2005 -o tb.vvp tb_coarse_tdc.v coarse_tdc_top.v coarse_tdc.v coarse_counter.v hit_sync.v test_pulse_gen.v
 vvp tb.vvp
 ```
 
 In Vivado, set `tb_coarse_tdc` as the simulation top, set
-`xsim.simulate.runtime` to `all` (the run takes about 0.33 ms of simulated
+`xsim.simulate.runtime` to `all` (the run takes about 0.45 ms of simulated
 time), and run the behavioral simulation. The results appear in the Tcl Console.
 
 The testbench drives `ctrl` from a separate 100 MHz "AXI" clock, applies
@@ -112,6 +141,9 @@ measurement: input delay, `t_start`, `t_stop`, `delta`, measured time
    the 8-bit copy of the counter.
 4. **40 random delays** (1 ns to 6.5 µs) at random phases. Only failures are printed.
 5. **Soft reset** clears the counter.
+6. **Built-in generator, internal test mode:** 0 to 25,000 cycles, must read back exactly.
+7. **Built-in generator, external loopback:** pulses go out on `test_start_o` /
+   `test_stop_o` and come back on `start_in` / `stop_in` through a 3.1 ns wire.
 
 Example output:
 
@@ -123,7 +155,7 @@ Example output:
   18 |     100000.000 |   17960 |  42960 |  25000 |      100000.0 |      0.000 | PASS
 ```
 
-Current result: **65 measurements, 0 errors, PASS**. The measured time is
+Current result: **75 measurements, 0 errors, PASS**. The measured time is
 always within ±4 ns of the input delay (−2.4 to +3.0 ns in this run).
 
 To test your own delays, edit the `delays[]` list near the end of the file
