@@ -1,35 +1,46 @@
-# ===================== Coarse counter constraints (Red Pitaya STEMlab 125-14) =====================
+##############################################################################
+# REDPITAYA-125-14 CONSTRAINTS - COARSE COUNTER (SPM/coarse_counter)
+#
+# Based on dspsandbox/FPGA-Notes-for-Scientists sdc/redpitaya-125-14.xdc,
+# itself a simplified version of RedPitaya-FPGA/sdc/red_pitaya.xdc.
+# Only the ports used by coarse_bd are kept.
+##############################################################################
 
-# ---- ADC clock input (125 MHz LVDS -> Redpitaya-125-14-clk IP -> clk_250) ----
-# Already in ../constraints_tdc.xdc. Keep these lines only if you build the
-# coarse counter on its own; delete them if both XDC files are in the project.
-set_property PACKAGE_PIN U18 [get_ports adc_clk_p_i]
-set_property PACKAGE_PIN U19 [get_ports adc_clk_n_i]
-set_property IOSTANDARD DIFF_HSTL_I_18 [get_ports {adc_clk_p_i adc_clk_n_i}]
+#### ADC clock (125 MHz LVDS -> Redpitaya-125-14-clk IP -> clk_250)
+set_property IOSTANDARD DIFF_HSTL_I_18 [get_ports adc_clk_*_i]
+set_property PACKAGE_PIN U18           [get_ports adc_clk_p_i]
+set_property PACKAGE_PIN U19           [get_ports adc_clk_n_i]
+
+## ADC clock stabilizer (driven high by the clock IP)
+set_property IOSTANDARD LVCMOS18 [get_ports adc_cdcs_o]
+set_property PACKAGE_PIN V18     [get_ports adc_cdcs_o]
+set_property SLEW       FAST     [get_ports adc_cdcs_o]
+set_property DRIVE      8        [get_ports adc_cdcs_o]
+
+
+#### Expansion connector E1: TDC hit inputs (3.3 V LVCMOS, never above 3.3 V)
+## DIO0_P (exp_p_io[0]) -> start,  DIO1_P (exp_p_io[1]) -> stop
+set_property IOSTANDARD LVCMOS33 [get_ports {start_in stop_in}]
+set_property PACKAGE_PIN G17     [get_ports start_in]
+set_property PACKAGE_PIN H16     [get_ports stop_in]
+## Keep the inputs low when nothing is connected, so there are no false hits
+set_property PULLDOWN   TRUE     [get_ports {start_in stop_in}]
+
+
+#### Clock constraints
 create_clock -period 8.000 -name adc_clk [get_ports adc_clk_p_i]
 
-# ---- adc_cdcs_o (clock-stabilisation output of the clock IP) ----
-set_property PACKAGE_PIN V18 [get_ports adc_cdcs_o]
-set_property IOSTANDARD LVCMOS18 [get_ports adc_cdcs_o]
 
-# ---- Start / stop inputs on extension connector E1 (3.3 V) ----
-# DIO0_P -> start, DIO1_P -> stop. Check the pins against the official
-# Red Pitaya XDC for your board revision before generating a bitstream.
-set_property PACKAGE_PIN G17 [get_ports start_in]
-set_property PACKAGE_PIN H16 [get_ports stop_in]
-set_property IOSTANDARD LVCMOS33 [get_ports {start_in stop_in}]
-
-# Start/stop are asynchronous to clk_250; hit_sync handles them.
+#### Clock-domain crossings
+## Start/stop are asynchronous to clk_250 (hit_sync synchronises them)
 set_false_path -from [get_ports {start_in stop_in}]
 
-# ---- AXI clock -> clk_250 crossing (ctrl bits and locked) ----
-# ctrl_s1 is the first flop of a 2-FF synchroniser (ASYNC_REG).
+## AXI (FCLK_CLK0) -> clk_250: first flop of the 2-FF ctrl synchroniser
 set_false_path -to [get_pins -hier -filter {NAME =~ *ctrl_s1_reg*/D}]
 
-# clk_250 -> AXI clock: status / t_start / t_stop / delta are read by the PS
-# only after done = 1, when they are frozen. If the AXI register bank is
-# clocked by the PS clock FCLK_CLK0 (clk_fpga_0), declare the two clock trees
-# asynchronous. Skip this if the AXI bus runs on clk_125 from the clock IP.
+## FCLK_CLK0 tree (AXI, SmartConnect, register bank) and the ADC-clock tree
+## (clk_125 / clk_250 / clk_250_m45) are unrelated. Status registers are read
+## only after done = 1, when they are frozen.
 set_clock_groups -asynchronous \
-  -group [get_clocks -include_generated_clocks adc_clk] \
+  -group [get_clocks -include_generated_clocks -of_objects [get_ports adc_clk_p_i]] \
   -group [get_clocks -include_generated_clocks clk_fpga_0]
