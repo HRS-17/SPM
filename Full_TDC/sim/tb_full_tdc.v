@@ -63,9 +63,13 @@ module tb_full_tdc;
       err = dt - known;
       n_meas = n_meas + 1;
       if (err > TOL || err < -TOL || status[28]) n_err = n_err + 1;
-      $display("%3d | %-10s | %10.3f | %6d %4d | %6d %4d | %10.3f | %+7.3f | %s",
-               n_meas, tag, known, sc, sf, pc, pf, dt, err,
-               (err > TOL || err < -TOL || status[28]) ? "FAIL" : "PASS");
+      // plain format flags only: xsim does not support %-10s or %+7.3f
+      if (err > TOL || err < -TOL || status[28])
+        $display("%3d | %10s | %10.3f | %6d %4d | %6d %4d | %10.3f | %7.3f | FAIL",
+                 n_meas, tag, known, sc, sf, pc, pf, dt, err);
+      else
+        $display("%3d | %10s | %10.3f | %6d %4d | %6d %4d | %10.3f | %7.3f | PASS",
+                 n_meas, tag, known, sc, sf, pc, pf, dt, err);
     end
   endtask
 
@@ -85,7 +89,7 @@ module tb_full_tdc;
       wait_done(ok);
       if (!ok) begin
         n_meas = n_meas + 1; n_err = n_err + 1;
-        $display("%3d | %-10s | %10.3f | TIMEOUT", n_meas, tag, delay);
+        $display("%3d | %10s | %10.3f | TIMEOUT", n_meas, tag, delay);
       end else
         report(delay, tag);
       #50;
@@ -96,8 +100,14 @@ module tb_full_tdc;
   real d;
   reg ok;
   initial begin
+`ifndef SIM_TDL
+    $display("\n*** ERROR: SIM_TDL is not defined. The CARRY4 model has no delay, so every");
+    $display("*** fine code reads 384. Vivado: set_property verilog_define {SIM_TDL} [get_filesets sim_1]");
+    $display("*** then close and relaunch the simulation.\n");
+    $finish;
+`endif
     $display("\n=== Full TDC (coarse 4 ns + 2 x 384-tap fine line, tau = 17 ps) ===");
-    $display("  # | case       |  known(ns) |  Cst  Fst |  Csp  Fsp |  meas(ns) | err(ns) |");
+    $display("  # |       case |  known(ns) |  Cst  Fst |  Csp  Fsp |  meas(ns) | err(ns) |");
     $display("----+------------+------------+-----------+-----------+------------+---------+-----");
     #100 locked = 1;
     #100;
