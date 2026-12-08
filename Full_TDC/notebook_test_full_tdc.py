@@ -118,7 +118,8 @@ cal = collect(N_CAL)
 print(f"{N_CAL} measurements in {time.time()-t0:.1f} s")
 
 def build_lut(codes):
-    h = np.bincount(codes, minlength=NTAPS + 1).astype(float)
+    # Zynq is a 32-bit ARM: bincount needs native ints (intp), not int64
+    h = np.bincount(np.asarray(codes).astype(np.intp), minlength=NTAPS + 1).astype(float)
     width = T_CLK * h / h.sum()
     lut = np.cumsum(width) - width / 2         # time of each code (bin centre), ps
     return lut, width, h
@@ -151,7 +152,9 @@ def to_ps(raw):
     raw = np.atleast_2d(raw)
     dc = ((raw[:, 2] - raw[:, 0]) & 0xFFFFFFFF).astype(np.int64)
     dc[dc >= 1 << 31] -= 1 << 32
-    return dc * T_CLK - (lut_stop[raw[:, 3]] - lut_start[raw[:, 1]])
+    fs = raw[:, 1].astype(np.intp)
+    fp = raw[:, 3].astype(np.intp)
+    return dc * T_CLK - (lut_stop[fp] - lut_start[fs])
 
 # %% [markdown]
 # ## 4. Zero offset
