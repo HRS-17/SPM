@@ -39,7 +39,7 @@ F_TEST  = 10e6            # Hz, clk_wiz_1 / clk_wiz_2 output frequency
 F_VCO   = 1000e6          # Hz, clk_wiz_2 VCO (Clocking Wizard "MMCM Settings" / summary)
 T_TEST  = 1e12 / F_TEST   # ps, test-signal period (largest delay before it wraps)
 STEP_PS = 1e12 / (56 * F_VCO)
-SIGN    = +1              # set to -1 if section 5 reports the shift direction reversed
+SIGN    = +1              # shift direction; measured automatically in section 4
 print(f"Phase step = {STEP_PS:.3f} ps, test period = {T_TEST/1000:.1f} ns")
 
 def s32(x):
@@ -161,6 +161,7 @@ def to_ps(raw):
 # clk_wiz_1 and clk_wiz_2 are separate MMCMs with different routes into the
 # delay lines, so start and stop have a fixed skew. Measure it at the base phase
 # and subtract it: every known delay below is relative to this point.
+# It also measures which way a phase step moves the stop edge (SIGN).
 
 # %%
 set_phase(BASE_STEPS)
@@ -168,11 +169,17 @@ d_base = to_ps(collect(2000))
 D0 = np.median(d_base)
 print(f"delay at base phase ({BASE_STEPS} steps = {BASE_STEPS*STEP_PS:.1f} ps): "
       f"{D0:.1f} ps  (std {d_base.std():.1f} ps)")
-print(f"static skew start->stop: {D0 - SIGN*BASE_STEPS*STEP_PS:.1f} ps")
-
 def rel_ps(d):
-    """delay relative to the base point, unwrapped over the test period"""
-    return np.mod(d - D0 + 2000.0, T_TEST) - 2000.0
+    """delay relative to the base point, unwrapped into -T_TEST/2 .. +T_TEST/2"""
+    return np.mod(d - D0 + T_TEST / 2, T_TEST) - T_TEST / 2
+
+# Which way does a positive PSINCDEC step move the stop edge on this MMCM?
+# Probe +56 steps (1 ns) and set SIGN from the measured direction.
+set_phase(BASE_STEPS + 56)
+probe = np.median(rel_ps(to_ps(collect(500))))
+SIGN = 1 if probe > 0 else -1
+print(f"+56 steps moved the delay by {probe:+.1f} ps -> SIGN = {SIGN:+d}")
+print(f"static skew start->stop: {D0 - SIGN*BASE_STEPS*STEP_PS:.1f} ps")
 
 # %% [markdown]
 # ## 5. Known delays: table
@@ -202,7 +209,7 @@ rows = np.array(rows)
 slope = np.polyfit(rows[:, 1], rows[:, 2], 1)[0]
 print(f"\nslope measured/known = {slope:.4f}  (1.000 is ideal)")
 if slope < 0:
-    print("Shift direction reversed: set SIGN = -1 in the constants cell and re-run 4-5.")
+    print("Shift direction reversed: re-run section 4 (it measures SIGN).")
 
 # %% [markdown]
 # ## 6. Fine sweep across a coarse boundary
