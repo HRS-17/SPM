@@ -11,11 +11,13 @@ Edit the settings below and run:  python3 gen_tdl_placement.py
 """
 NC      = 96                                   # CARRY4 per line (NC in full_tdc_top)
 PREFIX  = "design_1_i/full_tdc_top_0/inst"     # hierarchy of full_tdc_top in the wrapper
-CHANNELS = [("u_ch_start", 20), ("u_ch_stop", 22)]   # (instance, SLICE column X)
+CHANNELS = [("u_ch_start", 32), ("u_ch_stop", 34)]   # (instance, SLICE column X)
 Y0      = 2                                    # first slice row
 BELS    = ["AFF", "BFF", "CFF", "DFF"]
 
-assert Y0 + NC <= 100, "xc7z010 slice columns are 100 rows high (Y0..Y99)"
+# full-height columns (150 rows on this device): X26-X67 and X80-X113;
+# X0-X25 stop at Y49 because the PS sits above them
+assert Y0 + NC <= 150, "slice columns are 150 rows high (Y0..Y149)"
 
 out = []
 out.append("# =============================================================================")

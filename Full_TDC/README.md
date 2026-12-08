@@ -136,7 +136,7 @@ project.
     - the implementation log has no `No cells matched` warnings for
       `tdl_placement.xdc`
     - in the implemented design (*Window → Device*) the CARRY4s of each line
-      form one straight column: SLICE_X20Y2–Y97 (start), SLICE_X22Y2–Y97 (stop)
+      form one straight column: SLICE_X32Y2–Y97 (start), SLICE_X34Y2–Y97 (stop)
     - *Report Timing Summary* shows WNS ≥ 0
 13. **Files for PYNQ**: copy and rename
     - `<proj>.runs/impl_1/design_1_wrapper.bit` → `full_tdc.bit`
@@ -176,10 +176,10 @@ no delay, so every tap switches at once.
 
 - **Chain length**: 96 CARRY4 = 384 taps ≈ 5–7 ns, more than one 4 ns period,
   as long as the average tap delay is above about 10 ps. If the notebook reports
-  codes at 384, increase `NC` in `full_tdc_top`. The column height is 100.
+  codes at 384, increase `NC` in `full_tdc_top` (full-height columns have 150 rows) and regenerate the placement.
 - **Placement**: `tdl_placement.xdc` has one `LOC` + `BEL` line for every
-  CARRY4 and capture FF: CARRY4[i] in SLICE_X20Y(2+i) (start) and
-  SLICE_X22Y(2+i) (stop), so the blocks follow one after another up the
+  CARRY4 and capture FF: CARRY4[i] in SLICE_X32Y(2+i) (start) and
+  SLICE_X34Y(2+i) (stop), so the blocks follow one after another up the
   column on the dedicated CO→CI carry route. The cell names assume the
   hierarchy `design_1_i/full_tdc_top_0/inst/...`. After synthesis, check it with
   `get_cells -hier -filter {REF_NAME == CARRY4}`. If it differs, or you want
