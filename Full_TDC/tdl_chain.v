@@ -8,7 +8,7 @@
 //   the hit edge travelled since it entered the chain, i.e. how long before
 //   the clock edge the hit arrived.
 //
-//   Placement: place_tdl.tcl puts CARRY4[i] in SLICE_X?Y(Y0+i) and the four q1
+//   Placement: tdl_placement.xdc puts CARRY4[i] in SLICE_X?Y(Y0+i) and the four q1
 //   flip-flops of that block in the same slice (AFF..DFF), so every tap has the
 //   same short route into its flip-flop.
 //
@@ -62,7 +62,7 @@ module tdl_chain #(
   endgenerate
 `endif
 
-  // capture flip-flops (cell names q1_r_reg[k], used by place_tdl.tcl)
+  // capture flip-flops (cell names q1_r_reg[k], used by tdl_placement.xdc)
   (* DONT_TOUCH = "TRUE" *) reg [N-1:0] q1_r = 0;
   always @(posedge clk)
     q1_r <= taps;
