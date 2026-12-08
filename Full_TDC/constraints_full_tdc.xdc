@@ -16,10 +16,11 @@ set_property IOSTANDARD DIFF_HSTL_I_18 [get_ports {adc_clk_p_i adc_clk_n_i}]
 # clk_wiz_0 also creates this clock in its own XDC; an "overriding clock" warning is harmless
 create_clock -period 8.000 -name adc_clk [get_ports adc_clk_p_i]
 
-set_property PACKAGE_PIN V18 [get_ports adc_cdcs_o]
-set_property IOSTANDARD LVCMOS18 [get_ports adc_cdcs_o]
-set_property SLEW FAST [get_ports adc_cdcs_o]
-set_property DRIVE 8 [get_ports adc_cdcs_o]
+# adc_cdcs_o* matches both a scalar port and a 1-bit bus port (adc_cdcs_o[0])
+set_property PACKAGE_PIN V18 [get_ports adc_cdcs_o*]
+set_property IOSTANDARD LVCMOS18 [get_ports adc_cdcs_o*]
+set_property SLEW FAST [get_ports adc_cdcs_o*]
+set_property DRIVE 8 [get_ports adc_cdcs_o*]
 
 # ---------------- external hit inputs, extension connector E1 ----------------
 set_property PACKAGE_PIN G17 [get_ports start_in]
