@@ -5,7 +5,8 @@
 #   adc_clk_p_i, adc_clk_n_i   -> clk_wiz_0 clk_in1_p/n (125 MHz)
 #   adc_cdcs_o                 -> constant 1 (ADC clock duty-cycle stabiliser)
 #   start_in, stop_in          -> full_tdc_top (external hits, used when test mode = 0)
-# Delay-line placement is in place_tdl.tcl (implementation only).
+# Delay-line placement (CARRY4 blocks one after another) is in tdl_placement.xdc,
+# set USED_IN_SYNTHESIS false on that file.
 # =============================================================================
 
 # ---------------- ADC clock (125 MHz) -> clk_wiz_0 -> 250 MHz TDC clock ----------------

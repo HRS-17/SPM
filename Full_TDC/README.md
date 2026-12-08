@@ -47,7 +47,8 @@ f_VCO = 1000 MHz  →  1 step = 17.857 ps,  56 steps = 1 ns
 | `popcount.v` | Pipelined ones counter (bubble-tolerant thermometer decoder), latency 7 cycles |
 | `ps_ctrl.v` | Drives `psen/psincdec` of `clk_wiz_2` until its phase equals the target from Python |
 | `constraints_full_tdc.xdc` | Pins and clock groups |
-| `place_tdl.tcl` | Fixed placement: CARRY4[i] and its 4 FFs in the same slice (implementation only) |
+| `tdl_placement.xdc` | Fixed placement: the 96 CARRY4 of each line stacked one after another in one slice column, each tap's FF in the same slice (implementation only) |
+| `gen_tdl_placement.py` | Regenerates `tdl_placement.xdc` for another column, start row, `NC` or hierarchy prefix |
 | `sim/tb_full_tdc.v` | 52 known-delay measurements (0 ps to 1 µs, random phases, stray stop, test mode) |
 | `sim/tb_ps_ctrl.v` | Phase-shift controller against an MMCM PSDONE model |
 | `test_full_tdc.ipynb` | PYNQ notebook: status, calibration, known-delay table, sweep plot, precision |
@@ -78,9 +79,9 @@ project.
 1. **Sources**: *Add Sources → Add or create design sources* →
    `full_tdc_top.v`, `tdc_channel.v`, `tdl_chain.v`, `popcount.v`, `ps_ctrl.v`.
    *Add or create constraints* → `constraints_full_tdc.xdc` **and**
-   `place_tdl.tcl`. Then in the Tcl console:
+   `tdl_placement.xdc`. Then in the Tcl console:
    ```tcl
-   set_property USED_IN_SYNTHESIS false [get_files place_tdl.tcl]
+   set_property USED_IN_SYNTHESIS false [get_files tdl_placement.xdc]
    ```
 2. **Zynq PS**: FCLK_CLK0 = **50 MHz** (unchanged). M_AXI_GP0 enabled.
 3. **clk_wiz_0, TDC clock** (*Add IP → Clocking Wizard*):
@@ -132,8 +133,10 @@ project.
 11. **Validate** (F6) → *Create HDL Wrapper* (let Vivado manage it) →
     **Set as Top on `design_1_wrapper`**, not on `full_tdc_top`.
 12. **Build**: synthesis → implementation → bitstream. Check that:
-    - the implementation log shows
-      `place_tdl: u_ch_start -> 96 CARRY4 + 384 FF` and the same for `u_ch_stop`
+    - the implementation log has no `No cells matched` warnings for
+      `tdl_placement.xdc`
+    - in the implemented design (*Window → Device*) the CARRY4s of each line
+      form one straight column: SLICE_X20Y2–Y97 (start), SLICE_X22Y2–Y97 (stop)
     - *Report Timing Summary* shows WNS ≥ 0
 13. **Files for PYNQ**: copy and rename
     - `<proj>.runs/impl_1/design_1_wrapper.bit` → `full_tdc.bit`
@@ -174,8 +177,13 @@ no delay, so every tap switches at once.
 - **Chain length**: 96 CARRY4 = 384 taps ≈ 5–7 ns, more than one 4 ns period,
   as long as the average tap delay is above about 10 ps. If the notebook reports
   codes at 384, increase `NC` in `full_tdc_top`. The column height is 100.
-- **Placement**: `place_tdl.tcl` uses SLICE columns X20 and X22 from Y2. If
-  placement fails, pick other free columns in *Window → Device*. The chain
+- **Placement**: `tdl_placement.xdc` has one `LOC` + `BEL` line for every
+  CARRY4 and capture FF: CARRY4[i] in SLICE_X20Y(2+i) (start) and
+  SLICE_X22Y(2+i) (stop), so the blocks follow one after another up the
+  column on the dedicated CO→CI carry route. The cell names assume the
+  hierarchy `design_1_i/full_tdc_top_0/inst/...`. After synthesis, check it with
+  `get_cells -hier -filter {REF_NAME == CARRY4}`. If it differs, or you want
+  other columns, edit `gen_tdl_placement.py` and re-run it. The chain
   crosses the clock-region boundary at Y50, which makes one wider bin there;
   the calibration handles it.
 - **Test frequency**: keep the test signals at ≤ 50 MHz so their high time is
