@@ -98,20 +98,19 @@ print(f"phase step direction: SIGN = {SIGN:+d}")
 # ## Phase sweep 0° … 270°
 # For every phase: move the stop wave, take 500 measurements.
 #
-# * **raw delay**: what the TDC reads directly (start edge → next stop edge)
-# * **delay − 0°**: raw delay minus the reading at 0°. The two clock wizards
-#   are separate MMCMs, so at "0°" their outputs are not exactly aligned
-#   (a fixed skew). Subtracting the 0° reading removes that skew.
-# * **std**: spread of single readings (single-shot precision)
-# * **error**: (delay − 0°) − expected
+# * **expected delay**: φ/360 × 100 ns (from the whole phase steps sent)
+# * **measured delay**: average TDC reading minus the reading at 0°. The two
+#   clock wizards are separate MMCMs, so at "0°" their outputs are not exactly
+#   aligned (a fixed skew, printed below the table); subtracting it removes it.
+# * **error**: measured − expected
 
 # %%
 N = 500
 phases = np.arange(0, 271, 15)                 # 0, 15, 30 ... 270 degrees
 rows = []
 d0 = None
-print(f"{'phase':>6} | {'steps':>6} | {'expected (ns)':>13} | {'raw delay (ns)':>14} | "
-      f"{'delay-0deg (ns)':>15} | {'std (ps)':>8} | {'error (ps)':>10} | check")
+print(f"{'phase':>6} | {'expected delay (ns)':>19} | {'measured delay (ns)':>19} | {'error (ps)':>10}")
+print("-" * 64)
 for ph in phases:
     n = int(round(ph * STEPS_PER_DEG))
     set_steps(SIGN * n)                          # stop wave moves later by ph degrees
@@ -121,10 +120,8 @@ for ph in phases:
     rel = np.mod(d - d0 + T_TEST / 8, T_TEST) - T_TEST / 8
     expected = n * STEP_PS                       # exact, from the whole steps used
     err = rel.mean() - expected
-    ok = abs(err) < 50
     rows.append((ph, expected, rel.mean(), rel.std(), err))
-    print(f"{ph:5d}° | {n:6d} | {expected/1000:13.3f} | {np.median(d)/1000:14.3f} | "
-          f"{rel.mean()/1000:15.3f} | {rel.std():8.1f} | {err:+10.1f} | {'PASS' if ok else 'CHECK'}")
+    print(f"{ph:5d}° | {expected/1000:19.3f} | {rel.mean()/1000:19.3f} | {err:+10.1f}")
 
 rows = np.array(rows)
 print(f"\nfixed skew between the two clock wizards at 0 deg: {d0/1000:.3f} ns")
