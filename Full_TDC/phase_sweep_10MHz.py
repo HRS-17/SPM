@@ -6,7 +6,10 @@
 #
 # One period of 10 MHz is 100 ns, so the expected delay is
 #
-# `expected delay = φ / 360° × 100 ns`   (90° = 25 ns, 180° = 50 ns, 270° = 75 ns)
+# `expected delay = φ / 360° × period`   (10 MHz: 90° = 25 ns, 270° = 75 ns)
+#
+# For 25 MHz or 50 MHz: set clk_out1 of clk_wiz_1 and clk_wiz_2 to that
+# frequency in Vivado, rebuild, and set F_TEST below to match.
 #
 # The phase is set with the MMCM fine phase shift: 1 step = 17.857 ps,
 # so 1° = 277.8 ps = 15.56 steps. No rebuild needed: same `full_tdc.bit` / `.hwh`.
@@ -26,7 +29,7 @@ CTRL, PS_TARGET = 0x40, 0x44
 ARM, SOFT_RST, TEST_MODE = 1, 2, 4
 
 T_CLK   = 4000.0                   # ps, 250 MHz TDC clock
-F_TEST  = 10e6                     # Hz, start and stop frequency
+F_TEST  = 10e6                     # Hz, start and stop frequency: 10e6, 25e6 or 50e6 = clk_wiz_1/2 clk_out1
 T_TEST  = 1e12 / F_TEST            # ps, 100 ns
 F_VCO   = 1000e6                   # Hz, clk_wiz_2 VCO
 STEP_PS = 1e12 / (56 * F_VCO)      # 17.857 ps per phase step
@@ -115,8 +118,10 @@ for ph in phases:
     n = int(round(ph * STEPS_PER_DEG))
     set_steps(SIGN * n)                          # stop wave moves later by ph degrees
     d = to_ps(collect(N))
-    if d0 is None:
-        d0 = np.median(d)                        # fixed skew at 0 degrees
+    if d0 is None:                               # fixed skew at 0 degrees
+        # circular median: works even if the 0 deg readings wrap (some near 0, some near T)
+        c = np.mod(np.angle(np.mean(np.exp(2j*np.pi*d/T_TEST))) / (2*np.pi) * T_TEST, T_TEST)
+        d0 = c + np.median(np.mod(d - c + T_TEST/2, T_TEST) - T_TEST/2)
     rel = np.mod(d - d0 + T_TEST / 8, T_TEST) - T_TEST / 8
     expected = n * STEP_PS                       # exact, from the whole steps used
     err = rel.mean() - expected
@@ -131,7 +136,7 @@ print(f"error: mean {rows[:,4].mean():+.1f} ps, RMS {np.sqrt(np.mean(rows[:,4]**
 # %%
 fig, ax = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
 ax[0].plot(rows[:, 0], rows[:, 2] / 1000, "o", label="measured (delay − 0°)")
-ax[0].plot(rows[:, 0], rows[:, 1] / 1000, "k--", lw=0.8, label="expected = φ/360 × 100 ns")
+ax[0].plot(rows[:, 0], rows[:, 1] / 1000, "k--", lw=0.8, label=f"expected = φ/360 × {T_TEST/1000:.0f} ns")
 ax[0].set_ylabel("delay (ns)"); ax[0].legend(); ax[0].grid(alpha=0.3)
 ax[1].errorbar(rows[:, 0], rows[:, 4], yerr=rows[:, 3], fmt="o", capsize=3)
 ax[1].axhline(0, color="k", lw=0.8)
