@@ -6,12 +6,15 @@
 //   clk          : 250 MHz from clk_wiz_0 (TDC clock, 4 ns coarse LSB)
 //   locked       : clk_wiz_0 locked
 //   start_in/stop_in         : external pins (E1 DIO0_P / DIO1_P)
-//   test_start_i/test_stop_i : test signals from clk_wiz_1 / clk_wiz_2
+//   test_start_i/test_stop_i       : 10 MHz test signals (clk_wiz_1/2 clk_out1)
+//   test_start_25_i/test_stop_25_i : 25 MHz test signals (clk_wiz_1/2 clk_out2)
+//   test_start_50_i/test_stop_50_i : 50 MHz test signals (clk_wiz_1/2 clk_out3)
 //
 //   ctrl (regOut00, 0x40):
 //     [0] arm        rising edge starts one measurement
 //     [1] soft reset
 //     [2] test mode  1 = TDC inputs come from clk_wiz_1/2, 0 = from the pins
+//     [4:3] test frequency  0 = 10 MHz, 1 = 25 MHz, 2 = 50 MHz
 //
 //   Results (regIn01..04) are held until the next arm, so the PS can read them
 //   at any time after done=1 even though they belong to the 250 MHz domain.
@@ -27,6 +30,10 @@ module full_tdc_top #(
   input  wire        stop_in,
   input  wire        test_start_i,
   input  wire        test_stop_i,
+  input  wire        test_start_25_i,
+  input  wire        test_stop_25_i,
+  input  wire        test_start_50_i,
+  input  wire        test_stop_50_i,
   input  wire [31:0] ctrl,
   output wire [31:0] status,
   output reg  [31:0] start_coarse = 0,
@@ -38,21 +45,27 @@ module full_tdc_top #(
   localparam integer N = 4*NC;
 
   // ---------------- control from the AXI domain (2-FF sync) ----------------
-  (* ASYNC_REG = "TRUE" *) reg [3:0] ctrl_s1 = 0, ctrl_s2 = 0;
+  (* ASYNC_REG = "TRUE" *) reg [5:0] ctrl_s1 = 0, ctrl_s2 = 0;
   always @(posedge clk) begin
-    ctrl_s1 <= {locked, ctrl[2:0]};
+    ctrl_s1 <= {locked, ctrl[4:0]};
     ctrl_s2 <= ctrl_s1;
   end
-  wire locked_s  = ctrl_s2[3];
-  wire test_mode = ctrl_s2[2];
+  wire       locked_s  = ctrl_s2[5];
+  wire [1:0] fsel      = ctrl_s2[4:3];
+  wire       test_mode = ctrl_s2[2];
   wire rst       = ~locked_s | ctrl_s2[1];
   reg  arm_q = 1'b0;
   always @(posedge clk) arm_q <= ctrl_s2[0];
   wire arm_rise = ctrl_s2[0] & ~arm_q;
 
   // ---------------- input select ----------------
-  wire start_hit = test_mode ? test_start_i : start_in;
-  wire stop_hit  = test_mode ? test_stop_i  : stop_in;
+  // fsel is static while measuring, so this is a fixed LUT path into each chain
+  wire test_start = (fsel == 2'd2) ? test_start_50_i :
+                    (fsel == 2'd1) ? test_start_25_i : test_start_i;
+  wire test_stop  = (fsel == 2'd2) ? test_stop_50_i  :
+                    (fsel == 2'd1) ? test_stop_25_i  : test_stop_i;
+  wire start_hit = test_mode ? test_start : start_in;
+  wire stop_hit  = test_mode ? test_stop  : stop_in;
 
   // ---------------- coarse counter ----------------
   reg [31:0] coarse = 0;
@@ -123,5 +136,5 @@ module full_tdc_top #(
 
   wire [11:0] ntaps = N;
   assign status = {(state == DONE), locked_s, test_mode, sat,
-                   ntaps, 14'd0, state};
+                   ntaps, 12'd0, fsel, state};
 endmodule

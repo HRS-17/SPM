@@ -52,6 +52,8 @@ f_VCO = 1000 MHz  →  1 step = 17.857 ps,  56 steps = 1 ns
 | `sim/tb_full_tdc.v` | 52 known-delay measurements (0 ps to 1 µs, random phases, stray stop, test mode) |
 | `sim/tb_ps_ctrl.v` | Phase-shift controller against an MMCM PSDONE model |
 | `test_full_tdc.ipynb` | PYNQ notebook: status, calibration, known-delay table, sweep plot, precision |
+| `phase_sweep_10MHz.ipynb` | 10 MHz start vs 10 MHz stop shifted 0°–270° |
+| `phase_sweep_10_25_50MHz.ipynb` | Same sweep at 10, 25 and 50 MHz (needs the clk_out2/clk_out3 outputs below) |
 
 ## Register map (AXI4 register bank, `reg_in_enabled = 8`, `reg_out_enabled = 2`)
 
@@ -65,7 +67,7 @@ f_VCO = 1000 MHz  →  1 step = 17.857 ps,  56 steps = 1 ns
 | `0x14` | regIn05 | `ps_ctrl/pos` | current phase position of clk_wiz_2 (signed steps) |
 | `0x18` | regIn06 | `ps_ctrl/stat` | `[0]` clk_wiz_1 locked, `[1]` clk_wiz_2 locked, `[2]` phase shift busy |
 | `0x1C` | regIn07 | `hit_count` | number of start hits seen (debug) |
-| `0x40` | regOut00 | `full_tdc_top/ctrl` | `[0]` arm (rising edge), `[1]` soft reset, `[2]` test mode |
+| `0x40` | regOut00 | `full_tdc_top/ctrl` | `[0]` arm (rising edge), `[1]` soft reset, `[2]` test mode, `[4:3]` test frequency (0 = 10, 1 = 25, 2 = 50 MHz) |
 | `0x44` | regOut01 | `ps_ctrl/target` | wanted phase position (signed steps) |
 
 ## Block design, step by step
@@ -195,3 +197,22 @@ no delay, so every tap switches at once.
   phase shift, which is very accurate. The single-shot spread also contains
   the relative jitter of the two test MMCMs, so the TDC by itself is at least as
   precise as the notebook shows.
+
+## 25 MHz and 50 MHz test signals
+
+`full_tdc_top` has extra inputs `test_start_25_i`, `test_stop_25_i`,
+`test_start_50_i`, `test_stop_50_i`; `ctrl[4:3]` picks which pair feeds the TDC
+in test mode (0 = 10 MHz, the default, so older notebooks still work).
+
+1. **clk_wiz_1**: *Output Clocks* → enable clk_out2 = **25 MHz** and
+   clk_out3 = **50 MHz**, Drives **No buffer**.
+2. **clk_wiz_2**: the same, and tick **Use Fine PS** for clk_out2 and clk_out3
+   too (one phase step then moves all three stop outputs).
+3. *MMCM Settings* on both: VCO must stay **1000 MHz**
+   (CLKFBOUT_MULT_F = 20, DIVCLK_DIVIDE = 1, dividers 100 / 40 / 20). If the
+   wizard picked another value, tick *Allow Override Mode* and enter these.
+4. Right-click `full_tdc_top_0` → *Refresh Module*, then connect
+   `clk_wiz_1/clk_out2 → test_start_25_i`, `clk_wiz_1/clk_out3 → test_start_50_i`,
+   `clk_wiz_2/clk_out2 → test_stop_25_i`, `clk_wiz_2/clk_out3 → test_stop_50_i`.
+5. Validate, regenerate the bitstream, copy `.bit`/`.hwh` as before and run
+   `phase_sweep_10_25_50MHz.ipynb`.

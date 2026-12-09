@@ -22,6 +22,7 @@ module tb_full_tdc;
   reg        locked = 0;
   reg        start_in = 0, stop_in = 0;
   reg        test_start = 0, test_stop = 0;
+  reg        t50_start = 0, t50_stop = 0;
   reg [31:0] ctrl = 0;
   wire [31:0] status, sc, sf, pc, pf, hits;
 
@@ -29,6 +30,8 @@ module tb_full_tdc;
     .clk(clk), .locked(locked),
     .start_in(start_in), .stop_in(stop_in),
     .test_start_i(test_start), .test_stop_i(test_stop),
+    .test_start_25_i(1'b0), .test_stop_25_i(1'b0),
+    .test_start_50_i(t50_start), .test_stop_50_i(t50_stop),
     .ctrl(ctrl), .status(status),
     .start_coarse(sc), .start_fine(sf), .stop_coarse(pc), .stop_fine(pf),
     .hit_count(hits));
@@ -162,6 +165,20 @@ module tb_full_tdc;
           report(12.345, "test mode");
         end
         disable gen_start; disable gen_stop;
+      end
+    join
+
+    // [6] test mode, 50 MHz input selected (ctrl[4:3] = 2): stop lags by 3.21 ns
+    fork
+      begin : g50a forever begin #10 t50_start = ~t50_start; end end
+      begin : g50b #3.21 forever begin #10 t50_stop = ~t50_stop; end end
+      begin
+        for (i = 0; i < 4; i = i + 1) begin
+          arm(32'd4 | (32'd2 << 3));
+          wait_done(ok);
+          report(3.21, "test 50MHz");
+        end
+        disable g50a; disable g50b;
       end
     join
 
