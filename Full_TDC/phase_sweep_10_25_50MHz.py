@@ -220,6 +220,38 @@ for f, rows in results.items():
     print(f"{f/1e6:5.0f} MHz | {rows[:,4].mean():+13.1f} | {np.sqrt(np.mean(rows[:,4]**2)):12.1f} | "
           f"{np.abs(rows[:,4]).max():14.1f} | {np.median(rows[:,3]):8.1f}")
 
+# %% [markdown]
+# ## Jitter: spread of single-shot START→STOP readings at a fixed delay
+# * STOP is held at 90° (well away from the 0° wrap), 5000 captures per frequency
+# * **std** = RMS jitter of one measurement (both clocks + TDC resolution together)
+# * **robust std** = 1.4826 × median absolute deviation (ignores rare outliers)
+# * **p-p** = 0.1 % … 99.9 % range
+
+# %%
+NJ, PH_J = 5000, 90
+jit = {}
+print(f"{'f':>7} | {'mean (ns)':>9} | {'std (ps)':>8} | {'robust std (ps)':>15} | {'p-p (ps)':>8}")
+print("-" * 60)
+for f in FREQS:
+    T = 1e12 / f
+    select_freq(f)
+    set_steps(SIGN * int(round(PH_J * T / 360 / STEP_PS)))
+    d = to_ps(collect(NJ))
+    c = circ_median(d, T)
+    dev = np.mod(d - c + T / 2, T) - T / 2           # deviation from the centre, in ps
+    jit[f] = dev
+    rstd = 1.4826 * np.median(np.abs(dev - np.median(dev)))
+    pp = np.percentile(dev, 99.9) - np.percentile(dev, 0.1)
+    print(f"{f/1e6:5.0f} MHz | {c/1000:9.3f} | {dev.std():8.1f} | {rstd:15.1f} | {pp:8.1f}")
+set_steps(0)
+
+fig, ax = plt.subplots(figsize=(8, 4))
+for f, dev in jit.items():
+    ax.hist(dev, bins=np.arange(-150, 151, 5), histtype="step", lw=1.5, label=f"{f/1e6:.0f} MHz, σ = {dev.std():.1f} ps")
+ax.set_xlabel("deviation from mean delay (ps)"); ax.set_ylabel("captures")
+ax.set_title(f"single-shot jitter at {PH_J}°  ({NJ} captures)"); ax.legend(); ax.grid(alpha=0.3)
+plt.tight_layout(); plt.show()
+
 # %%
 set_steps(0)
 regs.write(CTRL, 0)      # back to normal mode (inputs from start_in / stop_in pins)
