@@ -247,7 +247,7 @@ MODE = TEST_MODE | (PP << 3)
 regs.write(CTRL, MODE); time.sleep(0.01)
 assert ((regs.read(STATUS) >> 2) & 3) == PP, "pulse-pair mode not seen (rebuild with pulse_pair.v)"
 
-RAND_US = 200                               # random wait before each arm (µs); 0 = off
+RAND_US = 0                                 # random wait before each arm (µs); 0 = off (landing was even without it)
 NCAL = 200_000                              # calibration hits (1_000_000 for the best table)
 
 def collect_r(n, rand_us=RAND_US, timeout=0.05):
@@ -438,6 +438,71 @@ for name, col in (("before step correction", 1), ("after step correction ", 2)):
     e = fin[:, col]
     print(f"{name}: mean {e.mean():+.1f} ps, RMS {np.sqrt(np.mean(e**2)):.1f} ps, max |err| {np.abs(e).max():.1f} ps")
 set_steps(0)
+
+# %% [markdown]
+# ## Single-shot precision: delay-line steps vs clock jitter
+# One measurement scatters by about 30 ps. Two independent parts add up (in quadrature):
+# * **quantization**: a hit anywhere inside a delay-line step reads as that step's centre.
+#   A step w ps wide adds w²/12 of variance, and wide steps are hit more often, so per line
+#   σ_q² = Σ w³ / (12 × 4000 ps). Worked out from the calibration histogram, and compared
+#   with what equal 17.5 ps steps would give.
+# * **jitter**: everything else (clock wizard outputs, the 250 MHz TDC clock, noise in the lines):
+#   σ_jitter = √(σ_measured² − σ_q,START² − σ_q,STOP²)
+#
+# Measured at 2, 10, 20, 30, 36 ns with 5000 captures each. If σ grows with the delay, the
+# jitter comes from a clock drifting between START and STOP; if it is flat, it is per-edge noise.
+# If quantization is the bigger part, fixing the wide steps is worth it; if jitter is, it is not.
+
+# %%
+MODE = TEST_MODE | (PP << 3)                   # pulse-pair mode
+regs.write(CTRL, MODE); time.sleep(0.01)
+
+def sigma_q(codes):
+    """(σ from these step widths, σ if the same steps were all equal), in ps"""
+    h = np.bincount(np.asarray(codes).astype(np.intp), minlength=NTAPS + 1).astype(float)
+    w = T_CLK * h / h.sum()                     # width of every step (ps)
+    lsb = T_CLK / np.count_nonzero(h)
+    return np.sqrt(np.sum(w ** 3) / (12 * T_CLK)), lsb / np.sqrt(12)
+
+qs, qs0 = sigma_q(cal_pp[:, 1])
+qp, qp0 = sigma_q(cal_pp[:, 3])
+q, q0 = np.hypot(qs, qp), np.hypot(qs0, qp0)
+print(f"quantization  START {qs:.1f} ps (equal steps: {qs0:.1f}),  STOP {qp:.1f} ps ({qp0:.1f}),  "
+      f"both {q:.1f} ps (equal steps: {q0:.1f})\n")
+
+NJ = 5000
+hdr = f"{'delay (ns)':>10} | {'σ measured (ps)':>15} | {'robust σ (ps)':>13} | {'σ quantization':>14} | {'σ jitter (ps)':>13}"
+print(hdr); print("-" * len(hdr))
+sj, phi20 = [], None
+for n in (112, 560, 1120, 1680, 2016):
+    set_steps(SIGN * n)
+    d = to_ps(collect_r(NJ)); e = n * STEP_PS
+    phi = d - np.round((d - e) / T_PP) * T_PP     # single shots, whole periods removed
+    s = phi.std()
+    r = 1.4826 * np.median(np.abs(phi - np.median(phi)))
+    j = np.sqrt(max(s ** 2 - q ** 2, 0.0))
+    sj.append((e, s, r, j))
+    if n == 1120:
+        phi20 = phi - phi.mean()
+    print(f"{e/1000:10.1f} | {s:15.1f} | {r:13.1f} | {q:14.1f} | {j:13.1f}")
+set_steps(0)
+sj = np.array(sj)
+
+slope = np.polyfit(sj[:, 0] / 1000, sj[:, 3], 1)[0]
+jit = np.sqrt(np.mean(sj[:, 3] ** 2))
+print(f"\njitter {jit:.1f} ps (change with delay {slope:+.2f} ps per ns → "
+      f"{'grows: a clock drifts between START and STOP' if slope > 0.1 else 'flat: per-edge noise'})")
+print(f"share of the variance: quantization {100 * q**2 / (q**2 + jit**2):.0f} %, jitter {100 * jit**2 / (q**2 + jit**2):.0f} %")
+print(f"if every step were equal: single shot ≈ {np.hypot(q0, jit):.1f} ps (now {np.sqrt(np.mean(sj[:,1]**2)):.1f} ps)")
+
+fig, ax = plt.subplots(figsize=(8, 3.5))
+bins = np.arange(-150, 151, 5)
+ax.hist(phi20, bins=bins, density=True, histtype="step", lw=1.5, label="measured at 20 ns")
+x = np.linspace(-150, 150, 301); s20 = phi20.std()
+ax.plot(x, np.exp(-x**2 / (2 * s20**2)) / (s20 * np.sqrt(2 * np.pi)), "k--", lw=1, label=f"Gaussian σ = {s20:.1f} ps")
+ax.set_xlabel("single-shot deviation (ps)"); ax.set_ylabel("density"); ax.grid(alpha=0.3); ax.legend()
+ax.set_title("single-shot spread at 20 ns (pulse pair)")
+plt.tight_layout(); plt.show()
 
 # %%
 set_steps(0)
