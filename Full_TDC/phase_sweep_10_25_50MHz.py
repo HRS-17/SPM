@@ -62,7 +62,7 @@ def select_freq(f):
         assert ((regs.read(STATUS) >> 2) & 3) == FREQS[f], "frequency select not seen (old bitstream?)"
 
 def collect(n, timeout=0.05):
-    out = []
+    out, misses = [], 0
     while len(out) < n:
         regs.write(CTRL, MODE)
         regs.write(CTRL, MODE | ARM)
@@ -72,6 +72,13 @@ def collect(n, timeout=0.05):
                 break
         else:
             out.append((regs.read(ST_C), regs.read(ST_F), regs.read(SP_C), regs.read(SP_F)))
+            misses = 0
+            continue
+        misses += 1                        # no result in time: give up after 20 in a row
+        if misses >= 20:
+            st = regs.read(STATUS) & 3
+            raise RuntimeError(f"no measurement in 20 tries (got {len(out)} of {n}): "
+                               + {1: "no START edge arrived", 2: "START arrived but no STOP"}.get(st, f"state {st}"))
     return np.array(out, dtype=np.int64)
 
 regs.write(CTRL, SOFT_RST | TEST_MODE); regs.write(CTRL, TEST_MODE)
@@ -245,7 +252,7 @@ NCAL = 200_000                              # calibration hits (1_000_000 for th
 
 def collect_r(n, rand_us=RAND_US, timeout=0.05):
     """collect() with a random wait before each arm, so START lands evenly in the 4 ns cycle"""
-    out = []
+    out, misses = [], 0
     while len(out) < n:
         if rand_us:
             t_end = time.perf_counter() + np.random.uniform(0, rand_us) * 1e-6
@@ -259,6 +266,13 @@ def collect_r(n, rand_us=RAND_US, timeout=0.05):
                 break
         else:
             out.append((regs.read(ST_C), regs.read(ST_F), regs.read(SP_C), regs.read(SP_F)))
+            misses = 0
+            continue
+        misses += 1                        # no result in time: give up after 20 in a row
+        if misses >= 20:
+            st = regs.read(STATUS) & 3
+            raise RuntimeError(f"no measurement in 20 tries (got {len(out)} of {n}): "
+                               + {1: "no START edge arrived", 2: "START arrived but no STOP"}.get(st, f"state {st}"))
     return np.array(out, dtype=np.int64)
 
 # --- 1. recalibrate with many hits ---
