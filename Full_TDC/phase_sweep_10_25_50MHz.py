@@ -30,7 +30,11 @@ regs = MMIO(ol.ip_dict[REG_BANK]["phys_addr"], 0x80)
 STATUS, ST_C, ST_F, SP_C, SP_F, PS_POS, PS_STAT = 0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18
 CTRL, PS_TARGET = 0x40, 0x44
 ARM, SOFT_RST, TEST_MODE = 1, 2, 4
-FREQS = {10e6: 0, 25e6: 1, 50e6: 2}      # frequency -> ctrl[4:3] code
+# Bitstream with ONE output (clk_out1) on clk_wiz_1/2? Put its frequency here.
+# Set to None for the bitstream with clk_out1/2/3 = 10/25/50 MHz.
+SINGLE_CLOCK = 25e6
+FREQS = {SINGLE_CLOCK: 0} if SINGLE_CLOCK else {10e6: 0, 25e6: 1, 50e6: 2}   # frequency -> ctrl[4:3] code
+F0, T0 = next(iter(FREQS)), 1e12 / next(iter(FREQS))   # first frequency and its period (ps)
 
 T_CLK   = 4000.0                   # ps, 250 MHz TDC clock
 F_VCO   = 1000e6                   # Hz, clk_wiz_2 VCO (check MMCM Settings)
@@ -54,7 +58,8 @@ def select_freq(f):
     MODE = TEST_MODE | (FREQS[f] << 3)
     regs.write(CTRL, MODE)
     time.sleep(0.01)
-    assert ((regs.read(STATUS) >> 2) & 3) == FREQS[f], "frequency select not seen (old bitstream?)"
+    if not SINGLE_CLOCK:
+        assert ((regs.read(STATUS) >> 2) & 3) == FREQS[f], "frequency select not seen (old bitstream?)"
 
 def collect(n, timeout=0.05):
     out = []
@@ -79,7 +84,7 @@ print(f"TDC clock locked {(s>>30)&1}, clk_wiz_1 locked {p&1}, clk_wiz_2 locked {
 # ## Calibrate the fine delay lines (once, 3 s)
 
 # %%
-select_freq(10e6)
+select_freq(F0)
 cal = collect(20000)
 
 def build_lut(codes):
@@ -103,9 +108,9 @@ def circ_median(d, T):
     return c + np.median(np.mod(d - c + T / 2, T) - T / 2)
 
 # Which way does a +step move the stop edge? (+1: later, -1: earlier)
-set_steps(0);  a = circ_median(to_ps(collect(500)), 1e5)
-set_steps(56); b = circ_median(to_ps(collect(500)), 1e5)
-SIGN = 1 if np.mod(b - a + 5e4, 1e5) - 5e4 > 0 else -1
+set_steps(0);  a = circ_median(to_ps(collect(500)), T0)
+set_steps(56); b = circ_median(to_ps(collect(500)), T0)
+SIGN = 1 if np.mod(b - a + T0 / 2, T0) - T0 / 2 > 0 else -1
 print(f"phase step direction: SIGN = {SIGN:+d}")
 
 # %% [markdown]
