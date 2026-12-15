@@ -146,6 +146,56 @@ for f in FREQS:
           f"max |err| {np.abs(rows[:,4]).max():.1f} ps;  typical std {np.median(rows[:,3]):.1f} ps")
     set_steps(0)
 
+# %% [markdown]
+# ## 25 MHz in detail: raw fine codes, coarse cycles, and the skew correction
+# * **start_fine / stop_fine**: median ones-count of each delay line (0 … 384 taps)
+# * **t_start / t_stop**: those codes converted to ps with the calibration tables
+# * **coarse**: most common `stop_coarse − start_coarse` (whole 4 ns cycles)
+# * **with skew**: `coarse × 4 ns − (t_stop − t_start)`, straight from the TDC
+# * **skew corrected**: the same reading minus the fixed skew measured at 0°
+#
+# The fine codes change from capture to capture (each hit lands at a random point of
+# the 4 ns clock), so the table shows medians; the delay stays steady.
+
+# %%
+f = 25e6
+T = 1e12 / f
+steps_per_deg = T / 360 / STEP_PS
+select_freq(f)
+
+def dc_of(raw):
+    dc = ((raw[:, 2] - raw[:, 0]) & 0xFFFFFFFF).astype(np.int64)
+    dc[dc >= 1 << 31] -= 1 << 32
+    return dc
+
+print(f"=== 25 MHz detail (period {T/1000:.0f} ns) ===")
+hdr = (f"{'phase':>5} | {'start_fine':>10} | {'stop_fine':>9} | {'t_start ps':>10} | {'t_stop ps':>9} | "
+       f"{'coarse':>6} | {'with skew (ns)':>14} | {'skew corr. (ns)':>15} | {'expected (ns)':>13} | {'error (ps)':>10}")
+print(hdr); print("-" * len(hdr))
+
+detail, skew = [], None
+for ph in phases:
+    n = int(round(ph * steps_per_deg))
+    set_steps(SIGN * n)
+    raw = collect(N)
+    d = to_ps(raw)
+    if skew is None:
+        skew = circ_median(d, T)                       # fixed skew = reading at 0°
+    with_skew = circ_median(d, T)
+    corrected = np.mod(d - skew + T / 8, T) - T / 8    # same unwrapping as the sweep
+    sf, pf = int(np.median(raw[:, 1])), int(np.median(raw[:, 3]))
+    dc = dc_of(raw); vals, cnt = np.unique(dc, return_counts=True); coarse = int(vals[cnt.argmax()])
+    expected = n * STEP_PS
+    err = corrected.mean() - expected
+    detail.append((ph, sf, pf, lut_start[sf], lut_stop[pf], coarse, with_skew, corrected.mean(), expected, err))
+    print(f"{ph:4d}° | {sf:10d} | {pf:9d} | {lut_start[sf]:10.1f} | {lut_stop[pf]:9.1f} | {coarse:6d} | "
+          f"{with_skew/1000:14.3f} | {corrected.mean()/1000:15.3f} | {expected/1000:13.3f} | {err:+10.1f}")
+
+detail = np.array(detail)
+print(f"\nfixed clock skew (reading at 0°): {skew/1000:.3f} ns  → subtracted from every row")
+print(f"error after correction: mean {detail[:,9].mean():+.1f} ps, RMS {np.sqrt(np.mean(detail[:,9]**2)):.1f} ps")
+set_steps(0)
+
 # %%
 fig, ax = plt.subplots(2, 1, figsize=(9, 7), sharex=True)
 for f, rows in results.items():
