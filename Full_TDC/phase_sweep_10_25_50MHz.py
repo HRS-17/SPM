@@ -366,6 +366,76 @@ print(f"error after correction: mean {pp_rows[:,8].mean():+.1f} ps, RMS {np.sqrt
       f"max |err| {np.abs(pp_rows[:,8]).max():.1f} ps;  typical std {np.median(pp_rows[:,9]):.1f} ps")
 set_steps(0)
 
+# %% [markdown]
+# ## Pulse pair with both corrections (skew from whole-ns points + phase-step table)
+# The whole-ns test showed the TDC is linear to about ±2.5 ps; two errors come from the
+# test source, not the TDC:
+# 1. **0° reference bias (~ +13 ps).** At φ ≈ 0 the STOP clock edge comes only ~0.1 ns after
+#    a START clock edge of the same clock wizard. So the skew is taken as the **average over
+#    whole-ns points 2 … 36 ns** (n = multiples of 56 steps), not at 0°.
+# 2. **Uneven phase steps.** The 56 fine steps inside each 1 ns VCO period are not all
+#    17.857 ps. `ps_corr[j]` (j = 0 … 55) = true shift − j × 17.857 ps, measured at base
+#    delays 10, 20, 30 ns and averaged; it is added to `expected`. Saved to `ps_corr.npy`.
+#
+# The sweep then prints the error **before** and **after** the step correction.
+# Takes about 3 minutes (≈ 210 points × 2000 captures).
+
+# %%
+MODE = TEST_MODE | (PP << 3)                   # pulse-pair mode
+regs.write(CTRL, MODE); time.sleep(0.01)
+
+def pp_phi(n, m=NPP):
+    """mean START->STOP time at n phase steps, whole 40 ns periods removed = φ + skew (ps)"""
+    set_steps(SIGN * n)
+    d = to_ps(collect_r(m))
+    e = n * STEP_PS
+    return (d - np.round((d - e) / T_PP) * T_PP).mean()
+
+# --- 1. skew from whole-ns points (2, 4, ... 36 ns) ---
+whole = np.arange(112, 56 * 37, 112)
+sk = np.array([pp_phi(n) - n * STEP_PS for n in whole])
+skew_w = sk.mean()
+print(f"skew from {len(whole)} whole-ns points: {skew_w:+.1f} ps  (spread ±{sk.std():.1f} ps; "
+      f"TDC linearity at whole ns)")
+
+# --- 2. phase-step table: every step j inside one VCO period, at several base delays ---
+BASES = (560, 1120, 1680)                       # 10, 20, 30 ns
+dev = np.array([[pp_phi(b + j) - skew_w - (b + j) * STEP_PS for j in range(56)] for b in BASES])
+ps_corr = dev.mean(axis=0)
+np.save("ps_corr.npy", ps_corr)
+print(f"phase-step table: {ps_corr.min():+.1f} … {ps_corr.max():+.1f} ps; "
+      f"agreement between base delays ±{dev.std(axis=0).mean():.1f} ps  (saved ps_corr.npy)")
+
+fig, ax = plt.subplots(figsize=(9, 3.5))
+for b, row in zip(BASES, dev):
+    ax.plot(range(56), row, ".", ms=4, alpha=0.6, label=f"base {b * STEP_PS / 1000:.0f} ns")
+ax.plot(range(56), ps_corr, "k-", lw=1.5, label="ps_corr (average)")
+ax.set_xlabel("step inside one 1 ns VCO period (of 56)"); ax.set_ylabel("true − ideal shift (ps)")
+ax.set_title("clock wizard fine phase steps"); ax.grid(alpha=0.3); ax.legend()
+plt.tight_layout(); plt.show()
+
+# --- 3. sweep again with both corrections ---
+print(f"\n=== pulse pair, corrected (skew {skew_w:+.1f} ps from whole ns, step table ps_corr) ===")
+hdr = (f"{'phase':>5} | {'expected (ns)':>13} | {'step j':>6} | {'step corr (ps)':>14} | "
+       f"{'measured (ns)':>13} | {'error before (ps)':>17} | {'error after (ps)':>16}")
+print(hdr); print("-" * len(hdr))
+fin = []
+for ph in pp_phases:
+    n = int(round(ph * T_PP / 360 / STEP_PS))
+    meas = pp_phi(n) - skew_w                   # skew removed
+    exp0 = n * STEP_PS                          # ideal steps
+    j = n % 56
+    e_before = meas - exp0
+    e_after = meas - (exp0 + ps_corr[j])        # true shift of these steps
+    fin.append((ph, e_before, e_after))
+    print(f"{ph:4d}° | {exp0/1000:13.3f} | {j:6d} | {ps_corr[j]:+14.1f} | {meas/1000:13.3f} | "
+          f"{e_before:+17.1f} | {e_after:+16.1f}")
+fin = np.array(fin)
+for name, col in (("before step correction", 1), ("after step correction ", 2)):
+    e = fin[:, col]
+    print(f"{name}: mean {e.mean():+.1f} ps, RMS {np.sqrt(np.mean(e**2)):.1f} ps, max |err| {np.abs(e).max():.1f} ps")
+set_steps(0)
+
 # %%
 set_steps(0)
 regs.write(CTRL, 0)      # back to normal mode (inputs from start_in / stop_in pins)
