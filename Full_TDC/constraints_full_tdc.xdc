@@ -40,3 +40,8 @@ set_false_path -from [get_ports {start_in stop_in}]
 set_clock_groups -asynchronous \
   -group [get_clocks -include_generated_clocks -of_objects [get_ports adc_clk_p_i]] \
   -group [get_clocks -include_generated_clocks clk_fpga_0]
+
+# pulse_pair: START (clk_out4) -> STOP (clk_out5) handoff. Both come from clk_wiz_2,
+# but the fine phase shift moves clk_out5 at run time, so this path is not timed.
+set_false_path -from [get_cells -hier -filter {NAME =~ *pulse_pair*/start_o_reg}] \
+               -to   [get_cells -hier -filter {NAME =~ *pulse_pair*/s_p_reg}]

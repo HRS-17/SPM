@@ -9,12 +9,14 @@
 //   test_start_i/test_stop_i       : 10 MHz test signals (clk_wiz_1/2 clk_out1)
 //   test_start_25_i/test_stop_25_i : 25 MHz test signals (clk_wiz_1/2 clk_out2)
 //   test_start_50_i/test_stop_50_i : 50 MHz test signals (clk_wiz_1/2 clk_out3)
+//   pp_start_i/pp_stop_i           : pulse pair from pulse_pair.v (one START, one STOP per arm)
+//   pp_fire_o                      : arm level to pulse_pair/fire (high only in pulse-pair mode)
 //
 //   ctrl (regOut00, 0x40):
 //     [0] arm        rising edge starts one measurement
 //     [1] soft reset
 //     [2] test mode  1 = TDC inputs come from clk_wiz_1/2, 0 = from the pins
-//     [4:3] test frequency  0 = 10 MHz, 1 = 25 MHz, 2 = 50 MHz
+//     [4:3] test source  0 = 10 MHz, 1 = 25 MHz, 2 = 50 MHz, 3 = pulse pair
 //
 //   Results (regIn01..04) are held until the next arm, so the PS can read them
 //   at any time after done=1 even though they belong to the 250 MHz domain.
@@ -34,6 +36,9 @@ module full_tdc_top #(
   input  wire        test_stop_25_i,
   input  wire        test_start_50_i,
   input  wire        test_stop_50_i,
+  input  wire        pp_start_i,
+  input  wire        pp_stop_i,
+  output wire        pp_fire_o,
   input  wire [31:0] ctrl,
   output wire [31:0] status,
   output reg  [31:0] start_coarse = 0,
@@ -60,10 +65,14 @@ module full_tdc_top #(
 
   // ---------------- input select ----------------
   // fsel is static while measuring, so this is a fixed LUT path into each chain
-  wire test_start = (fsel == 2'd2) ? test_start_50_i :
+  wire test_start = (fsel == 2'd3) ? pp_start_i      :
+                    (fsel == 2'd2) ? test_start_50_i :
                     (fsel == 2'd1) ? test_start_25_i : test_start_i;
-  wire test_stop  = (fsel == 2'd2) ? test_stop_50_i  :
+  wire test_stop  = (fsel == 2'd3) ? pp_stop_i       :
+                    (fsel == 2'd2) ? test_stop_50_i  :
                     (fsel == 2'd1) ? test_stop_25_i  : test_stop_i;
+  // pulse pair: one START/STOP pair each time arm goes high (fires after the FSM is armed)
+  assign pp_fire_o = ctrl_s2[0] & test_mode & (fsel == 2'd3);
   wire start_hit = test_mode ? test_start : start_in;
   wire stop_hit  = test_mode ? test_stop  : stop_in;
 

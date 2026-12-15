@@ -216,3 +216,32 @@ in test mode (0 = 10 MHz, the default, so older notebooks still work).
    `clk_wiz_2/clk_out2 → test_stop_25_i`, `clk_wiz_2/clk_out3 → test_stop_50_i`.
 5. Validate, regenerate the bitstream, copy `.bit`/`.hwh` as before and run
    `phase_sweep_10_25_50MHz.ipynb`.
+
+## Pulse pair: a trustable START/STOP source (`ctrl[4:3] = 3`)
+
+With two clock wizards, the STOP clock can sit a few tens of ps *before* START at
+0°, so the TDC waits a whole period and 0° reads as ≈ 40 ns. `pulse_pair.v` fixes
+this: on every arm it makes **one START edge and one STOP edge**, both from
+`clk_wiz_2`, with STOP launched 1–2 periods after START by a 2-flip-flop handoff.
+STOP therefore always comes `k × 40 ns + φ + skew` after START (k = 1 or 2), never
+before it; the notebook removes `k × 40 ns` and shows φ + skew as a signed number.
+
+Block design:
+
+1. **clk_wiz_2** → *Output Clocks*: add **clk_out4 = 25 MHz** (Use Fine PS **off**)
+   and **clk_out5 = 25 MHz** (Use Fine PS **on**), both Drives **BUFG** (they clock
+   flip-flops). *MMCM Settings*: VCO stays 1000 MHz, CLKOUT3_DIVIDE = CLKOUT4_DIVIDE = 40.
+2. **Add Module** `pulse_pair`. Right-click `full_tdc_top_0` → *Refresh Module*.
+3. Wire it:
+
+   | From | To |
+   |---|---|
+   | `clk_wiz_2/clk_out4` | `pulse_pair_0/clk_s` |
+   | `clk_wiz_2/clk_out5` | `pulse_pair_0/clk_p` |
+   | `full_tdc_top_0/pp_fire_o` | `pulse_pair_0/fire` |
+   | `pulse_pair_0/start_o` | `full_tdc_top_0/pp_start_i` |
+   | `pulse_pair_0/stop_o` | `full_tdc_top_0/pp_stop_i` |
+
+4. `constraints_full_tdc.xdc` already has the `set_false_path` for the
+   START → STOP handoff. Validate, build, copy `.bit`/`.hwh`, and run the
+   "Pulse pair" cell in `phase_sweep_10_25_50MHz.ipynb`.

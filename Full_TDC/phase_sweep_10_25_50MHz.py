@@ -221,36 +221,60 @@ for f, rows in results.items():
           f"{np.abs(rows[:,4]).max():14.1f} | {np.median(rows[:,3]):8.1f}")
 
 # %% [markdown]
-# ## Jitter: spread of single-shot START→STOP readings at a fixed delay
-# * STOP is held at 90° (well away from the 0° wrap), 5000 captures per frequency
-# * **std** = RMS jitter of one measurement (both clocks + TDC resolution together)
-# * **robust std** = 1.4826 × median absolute deviation (ignores rare outliers)
-# * **p-p** = 0.1 % … 99.9 % range
+# ## Pulse pair: trustable START/STOP from one clock wizard (`ctrl[4:3] = 3`)
+# * START = one rising edge from clk_wiz_2/clk_out4 (25 MHz, not phase-shifted)
+# * STOP  = one rising edge from clk_wiz_2/clk_out5 (25 MHz, phase-shifted by φ),
+#   launched k = 1 or 2 periods after START → STOP **always comes after START**
+# * one START and one STOP per arm, so every capture pairs the right two edges
+# * **k**: whole 40 ns periods between the edges (removed, they are exact)
+# * **with skew** = reading − k × 40 ns = φ + skew, signed (no wrap at 0°)
+# * **skew** = the with-skew value at 0° (negative = STOP clock edge is early)
+# * **skew corr.** = with skew − skew; **error** = skew corr. − expected
+# * needs the bitstream with `pulse_pair.v` (README: "Pulse pair")
 
 # %%
-NJ, PH_J = 5000, 90
-jit = {}
-print(f"{'f':>7} | {'mean (ns)':>9} | {'std (ps)':>8} | {'robust std (ps)':>15} | {'p-p (ps)':>8}")
-print("-" * 60)
-for f in FREQS:
-    T = 1e12 / f
-    select_freq(f)
-    set_steps(SIGN * int(round(PH_J * T / 360 / STEP_PS)))
-    d = to_ps(collect(NJ))
-    c = circ_median(d, T)
-    dev = np.mod(d - c + T / 2, T) - T / 2           # deviation from the centre, in ps
-    jit[f] = dev
-    rstd = 1.4826 * np.median(np.abs(dev - np.median(dev)))
-    pp = np.percentile(dev, 99.9) - np.percentile(dev, 0.1)
-    print(f"{f/1e6:5.0f} MHz | {c/1000:9.3f} | {dev.std():8.1f} | {rstd:15.1f} | {pp:8.1f}")
-set_steps(0)
+PP, T_PP = 3, 40000.0                       # ctrl[4:3] code, START/STOP clock period (ps)
+MODE = TEST_MODE | (PP << 3)
+regs.write(CTRL, MODE); time.sleep(0.01)
+assert ((regs.read(STATUS) >> 2) & 3) == PP, "pulse-pair mode not seen (rebuild with pulse_pair.v)"
+steps_per_deg = T_PP / 360 / STEP_PS
+pp_phases = np.arange(0, 360, 15)
 
-fig, ax = plt.subplots(figsize=(8, 4))
-for f, dev in jit.items():
-    ax.hist(dev, bins=np.arange(-150, 151, 5), histtype="step", lw=1.5, label=f"{f/1e6:.0f} MHz, σ = {dev.std():.1f} ps")
-ax.set_xlabel("deviation from mean delay (ps)"); ax.set_ylabel("captures")
-ax.set_title(f"single-shot jitter at {PH_J}°  ({NJ} captures)"); ax.legend(); ax.grid(alpha=0.3)
-plt.tight_layout(); plt.show()
+def coarse_mode(raw):
+    dc = ((raw[:, 2] - raw[:, 0]) & 0xFFFFFFFF).astype(np.int64)
+    dc[dc >= 1 << 31] -= 1 << 32
+    v, c = np.unique(dc, return_counts=True)
+    return int(v[c.argmax()])
+
+print(f"=== pulse pair, 25 MHz clocks from clk_wiz_2 (period {T_PP/1000:.0f} ns) ===")
+hdr = (f"{'phase':>5} | {'start_fine':>10} | {'stop_fine':>9} | {'t_start ps':>10} | {'t_stop ps':>9} | "
+       f"{'coarse':>6} | {'k':>3} | {'with skew (ns)':>14} | {'skew corr. (ns)':>15} | {'expected (ns)':>13} | {'error (ps)':>10}")
+print(hdr); print("-" * len(hdr))
+
+pp_rows, pp_skew = [], None
+for ph in pp_phases:
+    n = int(round(ph * steps_per_deg))
+    set_steps(SIGN * n)
+    raw = collect(N)
+    d = to_ps(raw)                                   # full START -> STOP time, always > 0
+    expected = n * STEP_PS
+    k = np.round((d - expected) / T_PP)              # whole periods (1 or 2), exact
+    phi = d - k * T_PP                               # φ + skew, signed
+    if pp_skew is None:
+        pp_skew = phi.mean()                         # fixed skew = reading at 0°
+    corr = phi - pp_skew
+    err = corr.mean() - expected
+    sf, pf = int(np.median(raw[:, 1])), int(np.median(raw[:, 3]))
+    pp_rows.append((ph, sf, pf, coarse_mode(raw), np.median(k), phi.mean(), corr.mean(), expected, err, corr.std()))
+    print(f"{ph:4d}° | {sf:10d} | {pf:9d} | {lut_start[sf]:10.1f} | {lut_stop[pf]:9.1f} | {coarse_mode(raw):6d} | "
+          f"{np.median(k):3.0f} | {phi.mean()/1000:14.3f} | {corr.mean()/1000:15.3f} | {expected/1000:13.3f} | {err:+10.1f}")
+
+pp_rows = np.array(pp_rows)
+print(f"\nfixed START/STOP skew (same clock wizard): {pp_skew:+.1f} ps "
+      f"({'STOP early' if pp_skew < 0 else 'STOP late'})  → subtracted from every row")
+print(f"error after correction: mean {pp_rows[:,8].mean():+.1f} ps, RMS {np.sqrt(np.mean(pp_rows[:,8]**2)):.1f} ps, "
+      f"max |err| {np.abs(pp_rows[:,8]).max():.1f} ps;  typical std {np.median(pp_rows[:,9]):.1f} ps")
+set_steps(0)
 
 # %%
 set_steps(0)
