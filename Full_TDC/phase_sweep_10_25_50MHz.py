@@ -375,7 +375,9 @@ set_steps(0)
 #    whole-ns points 2 … 36 ns** (n = multiples of 56 steps), not at 0°.
 # 2. **Uneven phase steps.** The 56 fine steps inside each 1 ns VCO period are not all
 #    17.857 ps. `ps_corr[j]` (j = 0 … 55) = true shift − j × 17.857 ps, measured at base
-#    delays 10, 20, 30 ns and averaged; it is added to `expected`. Saved to `ps_corr.npy`.
+#    delays 10, 20, 30 ns (each relative to its own whole-ns point, so ps_corr[0] = 0 and
+#    slow drift between measurements drops out) and averaged; it is added to `expected`.
+#    Saved to `ps_corr.npy`.
 #
 # The sweep then prints the error **before** and **after** the step correction.
 # Takes about 3 minutes (≈ 210 points × 2000 captures).
@@ -401,7 +403,8 @@ print(f"skew from {len(whole)} whole-ns points: {skew_w:+.1f} ps  (spread ±{sk.
 # --- 2. phase-step table: every step j inside one VCO period, at several base delays ---
 BASES = (560, 1120, 1680)                       # 10, 20, 30 ns
 dev = np.array([[pp_phi(b + j) - skew_w - (b + j) * STEP_PS for j in range(56)] for b in BASES])
-ps_corr = dev.mean(axis=0)
+dev = dev - dev[:, :1]                          # each base relative to its own j = 0 (whole-ns) point
+ps_corr = dev.mean(axis=0)                      # shape of the step errors only; ps_corr[0] = 0
 np.save("ps_corr.npy", ps_corr)
 print(f"phase-step table: {ps_corr.min():+.1f} … {ps_corr.max():+.1f} ps; "
       f"agreement between base delays ±{dev.std(axis=0).mean():.1f} ps  (saved ps_corr.npy)")
