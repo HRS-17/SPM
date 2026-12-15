@@ -32,7 +32,7 @@ CTRL, PS_TARGET = 0x40, 0x44
 ARM, SOFT_RST, TEST_MODE = 1, 2, 4
 # Bitstream with ONE output (clk_out1) on clk_wiz_1/2? Put its frequency here.
 # Set to None for the bitstream with clk_out1/2/3 = 10/25/50 MHz.
-SINGLE_CLOCK = 25e6
+SINGLE_CLOCK = None
 FREQS = {SINGLE_CLOCK: 0} if SINGLE_CLOCK else {10e6: 0, 25e6: 1, 50e6: 2}   # frequency -> ctrl[4:3] code
 F0, T0 = next(iter(FREQS)), 1e12 / next(iter(FREQS))   # first frequency and its period (ps)
 
