@@ -221,6 +221,81 @@ for f, rows in results.items():
           f"{np.abs(rows[:,4]).max():14.1f} | {np.median(rows[:,3]):8.1f}")
 
 # %% [markdown]
+# ## Pulse pair: reduce the errors (calibration + even sampling)
+# Two things limit the accuracy:
+# 1. **Calibration hits.** The table above uses 20 000 hits (~90 per tap), which leaves
+#    about ±14 ps uncertainty in the middle of the 4 ns window. 200 000 hits → ±4.5 ps,
+#    1 000 000 → ±2 ps.
+# 2. **Even sampling.** The delay-line nonlinearity only averages out if START lands evenly
+#    across the 4 ns clock cycle. The test clock and the TDC clock drift slowly against each
+#    other and the notebook captures at a steady rate, so landing points can bunch up.
+#    A random wait of up to `RAND_US` µs before each arm breaks that up.
+#
+# This cell recalibrates with pulse-pair hits (replaces `lut_start` / `lut_stop`), plots
+# DNL / INL, and checks how evenly START lands with and without the random wait.
+
+# %%
+PP, T_PP = 3, 40000.0                       # ctrl[4:3] code, START/STOP clock period (ps)
+MODE = TEST_MODE | (PP << 3)
+regs.write(CTRL, MODE); time.sleep(0.01)
+assert ((regs.read(STATUS) >> 2) & 3) == PP, "pulse-pair mode not seen (rebuild with pulse_pair.v)"
+
+RAND_US = 200                               # random wait before each arm (µs); 0 = off
+NCAL = 200_000                              # calibration hits (1_000_000 for the best table)
+
+def collect_r(n, rand_us=RAND_US, timeout=0.05):
+    """collect() with a random wait before each arm, so START lands evenly in the 4 ns cycle"""
+    out = []
+    while len(out) < n:
+        if rand_us:
+            t_end = time.perf_counter() + np.random.uniform(0, rand_us) * 1e-6
+            while time.perf_counter() < t_end:
+                pass
+        regs.write(CTRL, MODE)
+        regs.write(CTRL, MODE | ARM)
+        t0 = time.time()
+        while not (regs.read(STATUS) >> 31) & 1:
+            if time.time() - t0 > timeout:
+                break
+        else:
+            out.append((regs.read(ST_C), regs.read(ST_F), regs.read(SP_C), regs.read(SP_F)))
+    return np.array(out, dtype=np.int64)
+
+# --- 1. recalibrate with many hits ---
+set_steps(SIGN * int(round(90 * T_PP / 360 / STEP_PS)))
+t0 = time.time()
+cal_pp = collect_r(NCAL)
+print(f"{len(cal_pp)} calibration hits in {time.time() - t0:.0f} s")
+lut_start = build_lut(cal_pp[:, 1])
+lut_stop  = build_lut(cal_pp[:, 3])
+
+fig, ax = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+for name, col in (("START", 1), ("STOP", 3)):
+    h = np.bincount(cal_pp[:, col].astype(np.intp), minlength=NTAPS + 1).astype(float)
+    used = np.nonzero(h)[0]; lo, hi = used[0], used[-1]
+    hh = h[lo:hi + 1]
+    dnl = hh / hh.mean() - 1                # bin width / average bin width - 1, in LSB
+    inl = np.cumsum(dnl)
+    print(f"{name:5}: codes {lo}..{hi} ({len(hh)}), mean LSB {T_CLK/len(hh):.1f} ps, "
+          f"DNL {dnl.min():+.2f} .. {dnl.max():+.2f} LSB, INL {inl.min():+.2f} .. {inl.max():+.2f} LSB, "
+          f"empty codes {int(np.sum(hh == 0))}")
+    ax[0].plot(np.arange(lo, hi + 1), dnl, lw=0.8, label=name)
+    ax[1].plot(np.arange(lo, hi + 1), inl, lw=0.8, label=name)
+ax[0].set_ylabel("DNL (LSB)"); ax[1].set_ylabel("INL (LSB)"); ax[1].set_xlabel("fine code")
+for a in ax: a.grid(alpha=0.3); a.legend()
+ax[0].set_title(f"code density, {len(cal_pp)} hits per channel")
+plt.tight_layout(); plt.show()
+
+# --- 2. does START land evenly across the 4 ns cycle? ---
+for r in (0, RAND_US):
+    raw = collect_r(4000, rand_us=r)
+    h, _ = np.histogram(lut_start[raw[:, 1].astype(np.intp)], bins=16, range=(0, T_CLK))
+    chi2 = np.sum((h - h.mean()) ** 2 / h.mean())
+    print(f"random wait {r:4d} µs: hits per 250 ps slot min {h.min()}, max {h.max()} "
+          f"(even = {h.mean():.0f}), chi² = {chi2:.0f}  ({'even' if chi2 < 35 else 'BUNCHED'}; ≈15 when even)")
+set_steps(0)
+
+# %% [markdown]
 # ## Pulse pair: trustable START/STOP from one clock wizard (`ctrl[4:3] = 3`)
 # * START = one rising edge from clk_wiz_2/clk_out4 (25 MHz, not phase-shifted)
 # * STOP  = one rising edge from clk_wiz_2/clk_out5 (25 MHz, phase-shifted by φ),
@@ -239,6 +314,7 @@ regs.write(CTRL, MODE); time.sleep(0.01)
 assert ((regs.read(STATUS) >> 2) & 3) == PP, "pulse-pair mode not seen (rebuild with pulse_pair.v)"
 steps_per_deg = T_PP / 360 / STEP_PS
 pp_phases = np.arange(0, 360, 15)
+NPP = 2000                                  # captures per phase (random wait from the cell above)
 
 def coarse_mode(raw):
     dc = ((raw[:, 2] - raw[:, 0]) & 0xFFFFFFFF).astype(np.int64)
@@ -255,7 +331,7 @@ pp_rows, pp_skew = [], None
 for ph in pp_phases:
     n = int(round(ph * steps_per_deg))
     set_steps(SIGN * n)
-    raw = collect(N)
+    raw = collect_r(NPP)
     d = to_ps(raw)                                   # full START -> STOP time, always > 0
     expected = n * STEP_PS
     k = np.round((d - expected) / T_PP)              # whole periods (1 or 2), exact
